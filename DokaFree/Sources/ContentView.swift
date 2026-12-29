@@ -11,299 +11,296 @@ extension Color {
 }
 
 struct ContentView: View {
+    private struct StudioRoute: Identifiable {
+        let id = UUID()
+        let photoID: String?
+    }
+
     @StateObject private var camera = CameraManager()
-    @State private var showAlbum = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var studio: StudioRoute?
     @State private var showSettings = false
     @State private var pickedItem: PhotosPickerItem?
+    @State private var importing = false
     @State private var focusPoint: CGPoint?
 
     private let accent = Color(hex: 0x34D399)
     private let bg = Color(hex: 0x08080A)
-    private let zoomSteps: [Double] = [0.5, 1.0, 2.0, 3.0]
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             bg.ignoresSafeArea()
-
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 topBar
                 viewfinderSection
                 controlDock
             }
-
             if let toast = camera.toastMessage {
-                VStack {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color(hex: 0x16161C).opacity(0.92))
-                        .overlay(Capsule().stroke(accent.opacity(0.5), lineWidth: 1))
-                        .clipShape(Capsule())
-                        .padding(.top, 56)
-                    Spacer()
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-                .animation(.easeOut(duration: 0.2), value: camera.toastMessage)
+                CameraToast(message: toast)
+                    .padding(.top, 52)
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { camera.start() }
+        .tint(accent)
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if let encoded = ProcessInfo.processInfo.environment["DOKA_UI_TEST_PHOTO"],
+               let data = Data(base64Encoded: encoded), let original = UIImage(data: data) {
+                if camera.album.isEmpty { camera.processImportedImage(original) }
+                return
+            }
+            #endif
+            updateSession()
+        }
         .onDisappear { camera.stop() }
-        .onChange(of: pickedItem) { newItem in
-            guard let newItem else { return }
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let img = UIImage(data: data) {
-                    camera.processImportedImage(img)
-                }
-                await MainActor.run { pickedItem = nil }
+        .onChange(of: scenePhase) { _ in updateSession() }
+        .onChange(of: studio?.id) { _ in updateSession() }
+        .onChange(of: showSettings) { _ in updateSession() }
+        .onChange(of: camera.album.first?.id) { id in
+            // Open imported photos directly. Keep the shutter available after shooting.
+            if let id, camera.album.first?.isImported == true, studio == nil {
+                presentStudio(id)
             }
         }
-        .sheet(isPresented: $showAlbum) {
-            AlbumSheetView(camera: camera)
+        .task(id: pickedItem) {
+            guard let pickedItem else { return }
+            importing = true
+            defer {
+                if self.pickedItem == pickedItem {
+                    importing = false
+                    self.pickedItem = nil
+                }
+            }
+            do {
+                let data = try await pickedItem.loadTransferable(type: Data.self)
+                try Task.checkCancellation()
+                guard let data, let image = UIImage(data: data) else {
+                    camera.showToast("无法读取图片，请另选一张")
+                    return
+                }
+                camera.processImportedImage(image)
+            } catch {
+                if !Task.isCancelled { camera.showToast("导入失败，请确认照片已下载到本机") }
+            }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsSheetView(camera: camera)
+        .sheet(item: $studio) { route in
+            AlbumSheetView(camera: camera, initialPhotoID: route.photoID)
+        }
+        .sheet(isPresented: $showSettings) { SettingsSheetView(camera: camera) }
+    }
+
+    private func updateSession() {
+        #if DEBUG && targetEnvironment(simulator)
+        // UI tests send only their own fixture through the normal import path.
+        // They never access a developer's camera roll or fake Vision results.
+        if ProcessInfo.processInfo.environment["DOKA_UI_TEST_PHOTO"] != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        #endif
+        if scenePhase == .background || studio != nil || showSettings {
+            camera.stop()
+        } else if scenePhase == .active {
+            camera.start()
         }
     }
 
-    // MARK: - Top Minimalist Bar
+    private func presentStudio(_ id: String?) {
+        studio = StudioRoute(photoID: id)
+    }
+
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 6) {
             HStack(spacing: 7) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 9, height: 9)
-                    .shadow(color: accent, radius: 6)
+                Circle().fill(accent).frame(width: 8, height: 8)
                 Text("Doka Free")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                pillButton(
-                    title: "AR 构图",
-                    active: camera.showAR
-                ) { camera.showAR.toggle() }
-
-                pillButton(title: camera.aspectRatio.rawValue, active: false) {
-                    camera.aspectRatio = camera.aspectRatio.next()
-                }
-
-                PhotosPicker(selection: $pickedItem, matching: .images) {
-                    Text("导入")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(Capsule())
-                }
-
-                pillButton(title: "⋯", active: false) { showSettings = true }
+            Spacer(minLength: 2)
+            pillButton(title: "AR 构图", active: camera.showAR) { camera.showAR.toggle() }
+                .accessibilityIdentifier("camera.ar")
+                .accessibilityValue(camera.showAR ? "开启" : "关闭")
+            pillButton(title: camera.aspectRatio.rawValue, active: false) {
+                camera.aspectRatio = camera.aspectRatio.next()
             }
+            .accessibilityLabel("画幅 \(camera.aspectRatio.rawValue)")
+            PhotosPicker(selection: $pickedItem, matching: .images) {
+                Image(systemName: "photo.badge.plus")
+                    .frame(width: 38, height: 44)
+            }
+            .accessibilityLabel("导入照片分析")
+            .accessibilityIdentifier("camera.import")
+            .disabled(importing || camera.isProcessing)
+            Button { showSettings = true } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .frame(width: 38, height: 44)
+            }
+            .accessibilityLabel("相机设置")
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 14)
-        .padding(.top, 4)
     }
 
-    // MARK: - Live Metal Viewfinder + AR HUD
     private var viewfinderSection: some View {
         GeometryReader { geo in
             let ratio = CGFloat(camera.aspectRatio.widthOverHeight)
-            let maxW = geo.size.width - 14
-            let maxH = geo.size.height
-            let fitW = min(maxW, maxH * ratio)
-            let fitH = fitW / ratio
-
+            let width = min(max(0, geo.size.width - 14), max(0, geo.size.height * ratio))
+            let height = width / ratio
             ZStack {
-                if camera.isAuthorized {
+                if camera.isReady {
                     MetalPreviewView(camera: camera)
+                        .contentShape(Rectangle())
+                        .gesture(SpatialTapGesture().onEnded { tap in
+                            guard width > 0, height > 0 else { return }
+                            let point = tap.location
+                            focusPoint = point
+                            camera.focus(at: CGPoint(
+                                x: max(0, min(1, point.y / height)),
+                                y: max(0, min(1, 1 - point.x / width))
+                            ))
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                                if focusPoint == point { focusPoint = nil }
+                            }
+                        })
+                    AROverlayView(state: camera.composition, showGrid: camera.showGrid, showAR: camera.showAR)
+                    if let point = focusPoint {
+                        Circle().stroke(.yellow, lineWidth: 1.5)
+                            .frame(width: 58, height: 58)
+                            .position(point)
+                            .allowsHitTesting(false)
+                    }
+                    if camera.shutterFlash { Color.white.opacity(0.82).allowsHitTesting(false) }
+                    viewfinderControls(height: height)
                 } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "camera.aperture")
-                            .font(.system(size: 40))
-                            .foregroundColor(accent)
-                        Text(camera.permissionDenied ? "请在系统设置中开启相机权限" : "正在启动相机…")
-                            .font(.system(size: 13.5))
-                            .foregroundColor(.gray)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(hex: 0x111116))
+                    cameraPlaceholder
                 }
-
-                AROverlayView(
-                    state: camera.composition,
-                    showGrid: camera.showGrid,
-                    showAR: camera.showAR
-                )
-
-                if let pt = focusPoint {
-                    Circle()
-                        .stroke(Color(hex: 0xFBBF24), lineWidth: 1.5)
-                        .frame(width: 64, height: 64)
-                        .position(pt)
-                }
-
-                if camera.shutterFlash {
-                    Color.white.opacity(0.82)
-                }
-
-                // HUD Overlays inside Viewfinder
-                VStack {
-                    HStack {
-                        // Scene & Score badge
-                        HStack(spacing: 6) {
-                            Text(camera.composition.scene.rawValue)
-                            Text("\(camera.composition.score)分")
-                                .fontWeight(.bold)
-                                .foregroundColor(camera.composition.locked ? accent : Color(hex: 0xFBBF24))
-                        }
-                        .font(.system(size: 12))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            (camera.composition.locked ? Color(hex: 0x103024) : Color.black).opacity(0.68)
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                camera.composition.locked ? accent.opacity(0.65) : Color.white.opacity(0.14),
-                                lineWidth: 1
-                            )
-                        )
-                        .clipShape(Capsule())
-
-                        Spacer()
-
-                        // AI Filter Recommendation Chip
-                        if camera.composition.recommendedFilterId != camera.selectedFilterId {
-                            let rec = FilmPreset.byId(camera.composition.recommendedFilterId)
-                            Button {
-                                camera.selectedFilterId = rec.id
-                                camera.showToast("已应用 AI 推荐：\(rec.name)")
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text("AI 推荐")
-                                    Text(rec.name).fontWeight(.semibold)
-                                }
-                                .font(.system(size: 11.5))
-                                .foregroundColor(Color(hex: 0xD1FAE5))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.black.opacity(0.72))
-                                .overlay(Capsule().stroke(accent.opacity(0.45), lineWidth: 1))
-                                .clipShape(Capsule())
-                            }
-                        }
-                    }
-                    .padding(12)
-
-                    Spacer()
-
-                    // Right-side EV slider
-                    HStack {
-                        Spacer()
-                        VStack(spacing: 4) {
-                            Text("EV")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundColor(.gray)
-                            Slider(value: $camera.exposureEV, in: -0.6...0.6)
-                                .tint(Color(hex: 0xFBBF24))
-                                .frame(width: 96)
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 24, height: 96)
-                            Text(String(format: "%+.1f", camera.exposureEV))
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundColor(.gray)
-                        }
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 4)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(Capsule())
-                        .padding(.trailing, 10)
-                    }
-
-                    Spacer()
-
-                    // Guidance cue pill + Hardware Zoom bar
-                    VStack(spacing: 8) {
-                        if camera.showAR {
-                            Text(camera.composition.cue)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundColor(camera.composition.locked ? Color(hex: 0xA7F3D0) : .white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 6)
-                                .background(
-                                    (camera.composition.locked ? accent.opacity(0.24) : Color.black.opacity(0.72))
-                                )
-                                .overlay(
-                                    Capsule().stroke(
-                                        camera.composition.locked ? accent.opacity(0.75) : Color.white.opacity(0.14),
-                                        lineWidth: 1
-                                    )
-                                )
-                                .clipShape(Capsule())
-                        }
-
-                        HStack(spacing: 4) {
-                            ForEach(zoomSteps, id: \.self) { z in
-                                let active = abs(camera.zoomDisplayFactor - z) < 0.05
-                                let rec = abs(camera.composition.recommendedZoom - z) < 0.05
-                                Button {
-                                    camera.applyZoom(z)
-                                } label: {
-                                    ZStack(alignment: .topTrailing) {
-                                        Text(z == 0.5 ? "0.5x" : "\(Int(z))x")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .foregroundColor(active ? .white : .gray)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(active ? Color.white.opacity(0.18) : Color.clear)
-                                            .clipShape(Capsule())
-                                        if rec {
-                                            Circle()
-                                                .fill(accent)
-                                                .frame(width: 4.5, height: 4.5)
-                                                .offset(x: -4, y: 3)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(3)
-                        .background(Color.black.opacity(0.66))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
-                        .clipShape(Capsule())
-                    }
-                    .padding(.bottom, 12)
+                if importing || (camera.isProcessing && studio == nil) {
+                    ProgressView(importing ? "正在导入" : "正在冲洗")
+                        .font(.caption)
+                        .padding(16)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .frame(width: fitW, height: fitH)
+            .frame(width: camera.isReady ? width : max(0, geo.size.width - 28),
+                   height: camera.isReady ? height : max(0, geo.size.height))
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onEnded { value in
-                        let loc = value.location
-                        focusPoint = loc
-                        let norm = CGPoint(
-                            x: max(0, min(1, loc.y / fitH)),
-                            y: max(0, min(1, 1.0 - loc.x / fitW))
-                        )
-                        camera.focus(at: norm)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-                            focusPoint = nil
-                        }
-                    }
-            )
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.08)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var cameraPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera.aperture")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(accent)
+            Text(camera.cameraError ?? "正在启动相机…")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            if camera.cameraError != nil {
+                PhotosPicker(selection: $pickedItem, matching: .images) {
+                    Label("导入照片进行 AI 分析", systemImage: "photo")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(accent, in: Capsule())
+                        .foregroundColor(.black)
+                }
+                .disabled(importing || camera.isProcessing)
+                Button(camera.permissionDenied ? "前往设置" : "重试相机") {
+                    if camera.permissionDenied, let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    } else {
+                        camera.start()
+                    }
+                }
+                .font(.subheadline).frame(minHeight: 44)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(hex: 0x111116))
+    }
+
+    private func viewfinderControls(height: CGFloat) -> some View {
+        let state = camera.composition
+        return VStack(spacing: 0) {
+            if state.hasSubject && camera.showAR {
+                HStack {
+                    Text("\(state.scene.rawValue) · 构图 \(state.score)")
+                        .foregroundColor(state.locked ? accent : .white)
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(.black.opacity(0.6), in: Capsule())
+                    Spacer()
+                    if state.recommendedFilterId != camera.selectedFilterId {
+                        let film = FilmPreset.byId(state.recommendedFilterId)
+                        Button {
+                            camera.selectedFilterId = film.id
+                        } label: {
+                            Label(film.name, systemImage: "sparkles")
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(.black.opacity(0.6), in: Capsule())
+                        }
+                        .accessibilityLabel("推荐 \(film.name)，轻点应用")
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+            }
+            Spacer(minLength: 0)
+            if camera.selectedFilterId != "natural" && height > 275 {
+                HStack {
+                    Spacer()
+                    VStack(spacing: 4) {
+                        Text("EV")
+                        Slider(value: $camera.exposureEV, in: -0.6...0.6)
+                            .accessibilityLabel("曝光补偿")
+                            .tint(.yellow)
+                            .frame(width: 96).rotationEffect(.degrees(-90))
+                            .frame(width: 30, height: 96)
+                        Text(String(format: "%+.1f", camera.exposureEV))
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    .padding(.vertical, 9)
+                    .padding(.horizontal, 3)
+                    .background(Color.black.opacity(0.48), in: Capsule())
+                }
+                Spacer(minLength: 0)
+            }
+            if camera.showAR {
+                Text(state.cue)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundColor(state.locked ? accent : .white)
+                    .padding(.horizontal, 12).frame(height: 27)
+                    .background(.black.opacity(0.62), in: Capsule())
+                    .padding(.bottom, 6)
+            }
+            if camera.availableZoomSteps.count > 1 {
+                HStack(spacing: 2) {
+                    ForEach(camera.availableZoomSteps, id: \.self) { factor in
+                        let active = abs(camera.zoomDisplayFactor - factor) < 0.05
+                        Button {
+                            camera.applyZoom(factor)
+                        } label: {
+                            Text(factor == 0.5 ? "0.5×" : "\(Int(factor))×")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(active ? accent : .white)
+                                .frame(width: 40, height: 34)
+                                .background(active ? Color.white.opacity(0.16) : .clear, in: Capsule())
+                                .overlay(alignment: .topTrailing) {
+                                    if camera.showAR && state.hasSubject && state.recommendedZoom == factor {
+                                        Circle().fill(accent).frame(width: 4, height: 4).padding(4)
+                                    }
+                                }
+                        }
+                    }
+                }
+                .padding(3)
+                .background(.black.opacity(0.66), in: Capsule())
+            }
+        }
+        .padding(10)
     }
 
     // MARK: - Bottom Control Dock
@@ -342,6 +339,8 @@ struct ContentView: View {
                             )
                             .clipShape(Capsule())
                         }
+                        .accessibilityIdentifier("camera.person.\(p.id)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 14)
@@ -352,7 +351,7 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     ForEach(FilmPreset.all) { f in
                         let active = f.id == camera.selectedFilterId
-                        let aiPick = f.id == camera.composition.recommendedFilterId
+                        let aiPick = camera.showAR && camera.composition.hasSubject && f.id == camera.composition.recommendedFilterId
                         Button {
                             camera.selectedFilterId = f.id
                         } label: {
@@ -392,6 +391,8 @@ struct ContentView: View {
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
+                        .accessibilityIdentifier("camera.film.\(f.id)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 14)
@@ -400,7 +401,7 @@ struct ContentView: View {
             // Shutter Row
             HStack {
                 // Built-in Album Thumbnail
-                Button { showAlbum = true } label: {
+                Button { presentStudio(camera.album.first?.id) } label: {
                     ZStack(alignment: .bottomTrailing) {
                         if let latest = camera.album.first {
                             Image(uiImage: latest.finalImage)
@@ -408,7 +409,7 @@ struct ContentView: View {
                                 .scaledToFill()
                                 .frame(width: 46, height: 46)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                            Text("\(camera.album.count)")
+                            Text("AI 分析")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 4)
@@ -420,7 +421,7 @@ struct ContentView: View {
                                 .fill(Color(hex: 0x1A1A22))
                                 .frame(width: 46, height: 46)
                                 .overlay(
-                                    Text("相册")
+                                    Text("工作台")
                                         .font(.system(size: 11))
                                         .foregroundColor(.gray)
                                 )
@@ -428,6 +429,9 @@ struct ContentView: View {
                     }
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.22), lineWidth: 1.2))
                 }
+                .accessibilityLabel(camera.album.isEmpty ? "工作台" : "分析最近的照片")
+                .accessibilityIdentifier("camera.studio")
+                .disabled(importing || camera.isProcessing)
 
                 Spacer()
 
@@ -445,6 +449,10 @@ struct ContentView: View {
                             .frame(width: 58, height: 58)
                     }
                 }
+                .accessibilityLabel("拍照")
+                .accessibilityIdentifier("camera.shutter")
+                .disabled(!camera.isReady || camera.isProcessing || camera.isSaving || importing)
+                .opacity(camera.isReady ? 1 : 0.4)
 
                 Spacer()
 
@@ -460,6 +468,8 @@ struct ContentView: View {
                         .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
                         .clipShape(Circle())
                 }
+                .accessibilityLabel("切换前后摄像头")
+                .disabled(!camera.isReady || camera.isProcessing)
             }
             .padding(.horizontal, 26)
             .padding(.bottom, 8)
@@ -480,146 +490,19 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Built-in Album & AI Retouch Studio Sheet
-struct AlbumSheetView: View {
-    @ObservedObject var camera: CameraManager
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedPhotoId: String?
-    @State private var comparingOriginal = false
-
-    private let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
+struct CameraToast: View {
+    let message: String
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color(hex: 0x08080A).ignoresSafeArea()
-                if let id = selectedPhotoId, let photo = camera.album.first(where: { $0.id == id }) {
-                    studioView(photo)
-                } else if camera.album.isEmpty {
-                    Text("还没有照片，快去拍一张吧")
-                        .foregroundColor(.gray)
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 6) {
-                            ForEach(camera.album) { photo in
-                                Button {
-                                    selectedPhotoId = photo.id
-                                } label: {
-                                    ZStack(alignment: .bottomLeading) {
-                                        Image(uiImage: photo.finalImage)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(height: 150)
-                                            .clipped()
-                                        Text("\(AIPhotographer.byId(photo.photographerId).name) · \(FilmPreset.byId(photo.filterId).name)")
-                                            .font(.system(size: 9.5))
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2)
-                                            .background(Color.black.opacity(0.72))
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                                            .padding(4)
-                                    }
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }
-                            }
-                        }
-                        .padding(12)
-                    }
-                }
-            }
-            .navigationTitle(selectedPhotoId == nil ? "内置相册 (\(camera.album.count))" : "AI 精修工作台")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if selectedPhotoId != nil {
-                        Button("返回") { selectedPhotoId = nil }
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private func studioView(_ photo: CapturedPhoto) -> some View {
-        VStack(spacing: 12) {
-            ZStack(alignment: .topLeading) {
-                Image(uiImage: comparingOriginal ? photo.originalImage : photo.finalImage)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .onLongPressGesture(minimumDuration: 0.05, pressing: { pressing in
-                        comparingOriginal = pressing
-                    }, perform: {})
-
-                Text(comparingOriginal ? "原图（对比中）" : "长按画面对比原图")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(Color(hex: 0x34D399))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.72))
-                    .clipShape(Capsule())
-                    .padding(10)
-            }
-            .frame(maxHeight: .infinity)
-
-            HStack {
-                Text("\(photo.sceneLabel) · 构图 \(photo.score)分")
-                Spacer()
-                Text("\(AIPhotographer.byId(photo.photographerId).name) · \(FilmPreset.byId(photo.filterId).name)")
-            }
-            .font(.system(size: 12))
-            .foregroundColor(.gray)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(FilmPreset.all) { f in
-                        Button {
-                            camera.regradePhoto(id: photo.id, newFilterId: f.id)
-                        } label: {
-                            Text(f.name)
-                                .font(.system(size: 12, weight: f.id == photo.filterId ? .semibold : .regular))
-                                .foregroundColor(f.id == photo.filterId ? .black : .white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(f.id == photo.filterId ? Color(hex: 0x34D399) : Color(hex: 0x1A1A22))
-                                .clipShape(Capsule())
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    camera.saveToPhotosLibrary(photo.finalImage)
-                } label: {
-                    Text("再次保存到系统相册")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color(hex: 0x34D399))
-                        .clipShape(Capsule())
-                }
-
-                Button(role: .destructive) {
-                    camera.album.removeAll { $0.id == photo.id }
-                    selectedPhotoId = nil
-                } label: {
-                    Text("删除")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .background(Color(hex: 0x1A1A22))
-                        .clipShape(Capsule())
-                }
-            }
-        }
-        .padding(14)
+        Text(message)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.black.opacity(0.88), in: Capsule())
+            .overlay(Capsule().stroke(Color(hex: 0x34D399).opacity(0.4)))
+            .allowsHitTesting(false)
+            .transition(.opacity)
     }
 }
 
@@ -633,20 +516,18 @@ struct SettingsSheetView: View {
             Form {
                 Section("拍摄与直出") {
                     Toggle("拍完自动 AI 摄影师精修", isOn: $camera.autoRetouch)
-                    Toggle("自动添加轻量胶片水印（默认关闭）", isOn: $camera.enableWatermark)
                 }
                 Section("取景与交互") {
                     Toggle("显示三分构图参考网格", isOn: $camera.showGrid)
                     Toggle("绿圈锁定与快门触觉震动", isOn: $camera.enableHaptics)
                 }
                 Section("关于") {
-                    Text("Doka Free · 纯本地运行 · 无订阅无内购\n所有 Vision 构图分析与 Metal 胶片渲染均在 iPhone 本地完成。")
+                    Text("相机与照片分析均在本机运行。无水印，无内购。拍摄后轻点左下角的 AI 分析，也可导入已有照片。美学评分需 iOS 18。")
                         .font(.footnote)
                         .foregroundColor(.gray)
                 }
             }
             .onChange(of: camera.autoRetouch) { _ in camera.savePrefs() }
-            .onChange(of: camera.enableWatermark) { _ in camera.savePrefs() }
             .onChange(of: camera.showGrid) { _ in camera.savePrefs() }
             .onChange(of: camera.enableHaptics) { _ in camera.savePrefs() }
             .navigationTitle("拍照设置")

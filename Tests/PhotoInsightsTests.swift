@@ -1,0 +1,54 @@
+import XCTest
+@testable import DokaFree
+
+final class PhotoInsightsTests: XCTestCase {
+    func testVisionScoreUsesWholeRangeAndHandlesMissingData() {
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(-1), .score(0))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(0), .score(50))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(0.75), .score(88))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(1), .score(100))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(1.02), .score(100))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(-1.02), .score(0))
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(nil), .unavailable)
+        XCTAssertEqual(PhotoInsights.Aesthetics.fromVision(.nan), .unavailable)
+    }
+
+    func testForegroundPortraitWinsOverContextButNotDistantPasserby() {
+        let labels = [PhotoLabel("mountain_range", confidence: 0.95),
+                      PhotoLabel("person", confidence: 0.6)]
+        XCTAssertEqual(scene(labels, face: 0.04), .portrait)
+        XCTAssertEqual(scene(labels, face: 0.001), .landscape)
+        XCTAssertEqual(scene([], face: 0.04), .portrait)
+    }
+
+    func testSubjectAndNightCues() {
+        XCTAssertEqual(scene([PhotoLabel("Ice_Cream", confidence: 0.86)]), .food)
+        XCTAssertEqual(scene([PhotoLabel("beach", confidence: 0.84)]), .landscape)
+        XCTAssertEqual(scene([PhotoLabel("night-sky", confidence: 0.74)]), .night)
+        let skyline = [PhotoLabel("cityscape", confidence: 0.75)]
+        XCTAssertEqual(scene(skyline, brightness: 0.1), .night)
+        XCTAssertEqual(scene(skyline, brightness: 0.55), .landscape)
+        XCTAssertEqual(scene([PhotoLabel("night", confidence: 0.86)], face: 0.08), .portrait)
+    }
+
+    func testNoFalseSceneFromDarknessSubstringOrWeakEvidence() {
+        XCTAssertEqual(scene([], brightness: 0), .unknown)
+        XCTAssertEqual(scene([PhotoLabel("keyboard", confidence: 0.99)]), .unknown)
+        XCTAssertEqual(scene([PhotoLabel("seafood", confidence: 0.1)]), .unknown)
+        XCTAssertEqual(scene([PhotoLabel("night", confidence: .nan)]), .unknown)
+    }
+
+    func testTagsAreRankedTranslatedUniqueAndBounded() {
+        let labels = [PhotoLabel("ocean", confidence: 0.7), PhotoLabel("sky", confidence: 0.9),
+                      PhotoLabel("sea", confidence: 0.64), PhotoLabel("dog", confidence: 0.01),
+                      PhotoLabel("fishing_boat", confidence: 0.45)]
+        XCTAssertEqual(PhotoSceneClassifier.tags(for: labels), ["天空", "海", "Fishing Boat"])
+        let many = (1...20).map { PhotoLabel("item_\($0)", confidence: 0.7) }
+        XCTAssertEqual(PhotoSceneClassifier.tags(for: many).count, 6)
+    }
+
+    private func scene(_ labels: [PhotoLabel], face: Double = 0,
+                       brightness: Double? = nil) -> PhotoScene {
+        PhotoSceneClassifier.classify(labels, largestFaceArea: face, brightness: brightness)
+    }
+}

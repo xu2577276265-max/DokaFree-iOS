@@ -14,376 +14,609 @@ struct CapturedPhoto: Identifiable {
     let photographerId: String
     let sceneLabel: String
     let score: Int
+    var isImported = false
+    var exposureEV = 0.0
+    var autoRetouch = true
+
+    var estimatedBytes: Int {
+        func bytes(_ image: UIImage) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            return cg.bytesPerRow * cg.height
+        }
+        return bytes(originalImage) + (originalImage === finalImage ? 0 : bytes(finalImage))
+    }
 }
 
 final class CameraManager: NSObject, ObservableObject {
-    // Published UI State
-    @Published var isAuthorized = false
-    @Published var permissionDenied = false
-    @Published var selectedFilterId: String = "doka_portrait"
-    @Published var selectedPhotographerId: String = "romy"
-    @Published var aspectRatio: AspectRatioMode = .threeFour
-    @Published var zoomDisplayFactor: Double = 1.0
-    @Published var exposureEV: Double = 0.0
-    @Published var showAR: Bool = true
-    @Published var showGrid: Bool = true
-    @Published var autoRetouch: Bool = true
-    @Published var enableWatermark: Bool = false
-    @Published var enableHaptics: Bool = true
+    // UI properties and user actions are confined to the main thread.
+    @Published private(set) var isAuthorized = false
+    @Published private(set) var permissionDenied = false
+    @Published private(set) var isReady = false
+    @Published private(set) var isProcessing = false
+    @Published private(set) var isSaving = false
+    @Published private(set) var cameraError: String?
+    @Published private(set) var availableZoomSteps: [Double] = []
+    @Published var selectedFilterId = "doka_portrait" { didSet { updatePreview() } }
+    @Published var selectedPhotographerId = "romy" {
+        didSet { resetComposition(); updatePreview() }
+    }
+    @Published var aspectRatio: AspectRatioMode = .threeFour {
+        didSet { resetComposition(); updatePreview() }
+    }
+    @Published var zoomDisplayFactor = 1.0
+    @Published var exposureEV = 0.0 { didSet { updatePreview() } }
+    @Published var showAR = true
+    @Published var showGrid = true
+    @Published var autoRetouch = true
+    @Published var enableHaptics = true
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
     @Published var composition: CompositionState = .initial
-    @Published var shutterFlash: Bool = false
+    @Published var shutterFlash = false
     @Published var toastMessage: String?
     @Published var album: [CapturedPhoto] = []
 
-    // Core engines
     let pipeline = FilmPipeline()
     private let analyzer = VisionAnalyzer()
+    private let imageQueue = DispatchQueue(label: "com.dokafree.camera.images", qos: .userInitiated)
+    private let videoQueue = DispatchQueue(label: "com.dokafree.video.frames", qos: .userInteractive)
+    private let sessionQueue = DispatchQueue(label: "com.dokafree.camera.session", qos: .userInitiated)
+
+    // Only sessionQueue configures hardware and accesses pendingCapture.
     private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.dokafree.camera.session")
     private let videoOutput = AVCaptureVideoDataOutput()
     private let photoOutput = AVCapturePhotoOutput()
-
     private var activeDevice: AVCaptureDevice?
-    private var currentPosition: AVCaptureDevice.Position = .back
-    private var wideReferenceZoom: CGFloat = 1.0
+    private var wideReferenceZoom: CGFloat = 1
+    private var pendingCapture: (id: Int64, recipe: Recipe, data: Data?)?
+
+    private var wantsRunning = false
+    private var requestingAccess = false
+    private var generation = 0
     private var wasLocked = false
     private let lockHaptic = UIImpactFeedbackGenerator(style: .light)
     private let shutterHaptic = UIImpactFeedbackGenerator(style: .medium)
+    private var toastID = UUID()
 
-    // Latest GPU image consumed by MetalPreviewView
+    // Snapshot at shutter time, before the capture delegate or the render queue runs.
+    private struct Recipe {
+        let date: Date
+        let filterId: String
+        let photographerId: String
+        let ratio: AspectRatioMode?
+        let exposureEV: Double
+        let autoRetouch: Bool
+        let sceneLabel: String
+        let score: Int
+    }
+
+    private struct Preview: Equatable {
+        let generation: Int
+        let ratio: AspectRatioMode
+        let filterId: String
+        let photographerId: String
+        let exposureEV: Double
+    }
+
+    // Shared with the video output and MTKView. Never render under this lock.
     private let frameLock = NSLock()
-    private var _latestCIImage: CIImage?
+    private var preview: Preview?
+    private var sourceAspect: CGFloat = 0.75
+    private var frame: CIImage?
     var latestCIImage: CIImage? {
         frameLock.lock()
         defer { frameLock.unlock() }
-        return _latestCIImage
+        return frame
+    }
+
+    private func updatePreview() {
+        let options = isReady ? Preview(generation: generation, ratio: aspectRatio,
+                                        filterId: selectedFilterId, photographerId: selectedPhotographerId,
+                                        exposureEV: exposureEV) : nil
+        frameLock.lock()
+        preview = options
+        if options == nil { frame = nil }
+        frameLock.unlock()
+    }
+
+    private func resetComposition() {
+        wasLocked = false
+        composition = .initial
     }
 
     override init() {
         super.init()
-        loadPrefs()
+        let d = UserDefaults.standard
+        autoRetouch = d.object(forKey: "doka_auto_retouch") as? Bool ?? true
+        showGrid = d.object(forKey: "doka_grid") as? Bool ?? true
+        enableHaptics = d.object(forKey: "doka_haptics") as? Bool ?? true
         lockHaptic.prepare()
         shutterHaptic.prepare()
-    }
-
-    private func loadPrefs() {
-        let d = UserDefaults.standard
-        if d.object(forKey: "doka_auto_retouch") != nil { autoRetouch = d.bool(forKey: "doka_auto_retouch") }
-        if d.object(forKey: "doka_watermark") != nil { enableWatermark = d.bool(forKey: "doka_watermark") }
-        if d.object(forKey: "doka_grid") != nil { showGrid = d.bool(forKey: "doka_grid") }
-        if d.object(forKey: "doka_haptics") != nil { enableHaptics = d.bool(forKey: "doka_haptics") }
+        for name in [AVCaptureSession.wasInterruptedNotification,
+                     AVCaptureSession.interruptionEndedNotification,
+                     AVCaptureSession.runtimeErrorNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(sessionChanged(_:)),
+                                                   name: name, object: session)
+        }
     }
 
     func savePrefs() {
         let d = UserDefaults.standard
         d.set(autoRetouch, forKey: "doka_auto_retouch")
-        d.set(enableWatermark, forKey: "doka_watermark")
         d.set(showGrid, forKey: "doka_grid")
         d.set(enableHaptics, forKey: "doka_haptics")
     }
 
     func start() {
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            isAuthorized = true
-            configureAndRun()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                DispatchQueue.main.async {
-                    self?.isAuthorized = granted
-                    self?.permissionDenied = !granted
-                    if granted { self?.configureAndRun() }
-                }
+        wantsRunning = true
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        isAuthorized = status == .authorized
+        permissionDenied = status == .denied || status == .restricted
+        if isAuthorized {
+            if !isReady { configureAndRun() }
+            return
+        }
+        // Invalidate a start request even if it has not yet published readiness.
+        stopSession()
+        cameraError = permissionDenied ? "请在系统设置中允许访问相机" : nil
+        guard status == .notDetermined, !requestingAccess else { return }
+        requestingAccess = true
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.requestingAccess = false
+                if self.wantsRunning { self.start() }
             }
-        default:
-            permissionDenied = true
         }
     }
 
     func stop() {
-        analyzer.stopMotionUpdates()
+        wantsRunning = false
+        stopSession()
+    }
+
+    private func stopSession() {
+        invalidatePreview()
         sessionQueue.async { [weak self] in
-            if self?.session.isRunning == true {
-                self?.session.stopRunning()
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    private func invalidatePreview() {
+        generation += 1
+        isReady = false
+        availableZoomSteps = []
+        updatePreview()
+        resetComposition()
+        analyzer.stopMotionUpdates()
+    }
+
+    @objc private func sessionChanged(_ notification: Notification) {
+        let name = notification.name
+        let reset = (notification.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+        if name == AVCaptureSession.runtimeErrorNotification {
+            sessionQueue.async { [weak self] in
+                guard let self, self.pendingCapture != nil else { return }
+                self.pendingCapture = nil
+                self.failProcessing("拍照被中断，请重试")
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wantsRunning else { return }
+            if name == AVCaptureSession.interruptionEndedNotification || (reset && self.isReady) {
+                self.invalidatePreview()
+                self.start()
+            } else {
+                self.invalidatePreview()
+                self.cameraError = name == AVCaptureSession.wasInterruptedNotification
+                    ? "相机暂时被占用，可先导入照片" : "相机启动失败，请重试或导入照片"
             }
         }
     }
 
-    private func configureAndRun() {
-        analyzer.startMotionUpdates()
+    private func configureAndRun(switchLens: Bool = false) {
+        invalidatePreview()
+        cameraError = nil
+        let token = generation
+        let previousZoom = zoomDisplayFactor
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            if self.session.inputs.isEmpty {
-                self.configureSession(position: self.currentPosition)
+            let previous = self.activeDevice?.position ?? .back
+            let desired: AVCaptureDevice.Position = switchLens ? (previous == .back ? .front : .back) : previous
+            let changed = self.configureSession(position: desired)
+            guard let device = self.activeDevice, device.isConnected else {
+                DispatchQueue.main.async {
+                    guard token == self.generation else { return }
+                    self.cameraError = "没有可用的相机，可导入照片进行分析"
+                }
+                return
             }
-            if !self.session.isRunning {
-                self.session.startRunning()
+            let steps = [0.5, 1.0, 2.0, 3.0].filter { step in
+                let factor = CGFloat(step) * self.wideReferenceZoom
+                return factor >= device.minAvailableVideoZoomFactor && factor <= device.maxAvailableVideoZoomFactor
+            }
+            _ = self.setZoom(switchLens && changed ? 1 : previousZoom, on: device, animated: false)
+            let actual = Double(device.videoZoomFactor / self.wideReferenceZoom)
+            if !self.session.isRunning { self.session.startRunning() }
+            let ready = self.session.isRunning && !self.session.isInterrupted &&
+                self.photoOutput.connection(with: .video)?.isActive == true &&
+                self.videoOutput.connection(with: .video)?.isActive == true
+            DispatchQueue.main.async {
+                guard self.wantsRunning, token == self.generation else { return }
+                guard ready else {
+                    self.cameraError = "相机暂不可用，请重试或导入照片"
+                    return
+                }
+                self.availableZoomSteps = steps
+                self.zoomDisplayFactor = actual
+                self.isReady = true
+                self.updatePreview()
+                self.analyzer.startMotionUpdates()
+                if !changed && switchLens { self.showToast("无法切换镜头，已保留当前镜头") }
             }
         }
     }
 
     private func bestDevice(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        if position == .back {
-            let types: [AVCaptureDevice.DeviceType] = [
-                .builtInTripleCamera,
-                .builtInDualWideCamera,
-                .builtInDualCamera,
-                .builtInWideAngleCamera
-            ]
-            let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back)
-            return discovery.devices.first
-        } else {
-            return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+        let types: [AVCaptureDevice.DeviceType] = position == .back
+            ? [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
+            : [.builtInWideAngleCamera]
+        for type in types {
+            if let camera = AVCaptureDevice.default(type, for: .video, position: position) { return camera }
         }
+        return nil
     }
 
-    private func configureSession(position: AVCaptureDevice.Position) {
-        session.beginConfiguration()
-        session.sessionPreset = .photo
-
-        for input in session.inputs { session.removeInput(input) }
-
+    // Prepare the new input before disturbing the working lens. Restore it on failure.
+    private func configureSession(position: AVCaptureDevice.Position) -> Bool {
+        if let device = activeDevice, device.position == position, device.isConnected { return true }
         guard let device = bestDevice(for: position),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else {
+              let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        let previous = session.inputs.first as? AVCaptureDeviceInput
+        session.beginConfiguration()
+        defer {
+            for output in [videoOutput as AVCaptureOutput, photoOutput] {
+                guard let connection = output.connection(with: .video) else { continue }
+                if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+                if connection.isVideoMirroringSupported {
+                    connection.automaticallyAdjustsVideoMirroring = false
+                    connection.isVideoMirrored = activeDevice?.position == .front
+                }
+            }
             session.commitConfiguration()
-            return
+        }
+        if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
+        if let previous { session.removeInput(previous) }
+        guard session.canAddInput(input) else {
+            if let previous, session.canAddInput(previous) {
+                session.addInput(previous)
+            } else {
+                activeDevice = nil
+            }
+            return false
         }
         session.addInput(input)
-        activeDevice = device
-
-        // Virtual multi-camera devices start at ultra-wide (0.5x = factor 1.0, so 1x wide = factor 2.0)
-        if let switchOver = device.virtualDeviceSwitchOverVideoZoomFactors.first,
-           (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera) {
-            wideReferenceZoom = CGFloat(truncating: switchOver)
-        } else {
-            wideReferenceZoom = 1.0
-        }
 
         if session.outputs.isEmpty {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             videoOutput.alwaysDiscardsLateVideoFrames = true
-            videoOutput.setSampleBufferDelegate(self, queue: DispatchQueue(label: "com.dokafree.video.frames", qos: .userInteractive))
+            videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
             if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
             if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
         }
-
-        if let conn = videoOutput.connection(with: .video) {
-            if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
-            if conn.isVideoMirroringSupported { conn.isVideoMirrored = (position == .front) }
+        guard videoOutput.connection(with: .video) != nil, photoOutput.connection(with: .video) != nil else {
+            session.removeInput(input)
+            if let previous, session.canAddInput(previous) {
+                session.addInput(previous)
+            } else {
+                for output in session.outputs { session.removeOutput(output) }
+                activeDevice = nil
+            }
+            return false
         }
-        if let pConn = photoOutput.connection(with: .video), pConn.isVideoOrientationSupported {
-            pConn.videoOrientation = .portrait
+        activeDevice = device
+        if device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera,
+           let factor = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+            wideReferenceZoom = CGFloat(truncating: factor)
+        } else {
+            wideReferenceZoom = 1
         }
-
-        session.commitConfiguration()
-        applyZoom(zoomDisplayFactor)
+        return true
     }
 
     func flipCamera() {
-        currentPosition = (currentPosition == .back) ? .front : .back
-        zoomDisplayFactor = 1.0
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-            self.configureSession(position: self.currentPosition)
+        guard isReady, !isProcessing else { return }
+        configureAndRun(switchLens: true)
+    }
+
+    private func configure(_ device: AVCaptureDevice, changes: () -> Void) -> Bool {
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            changes()
+            return true
+        } catch {
+            showToast("暂时无法调整镜头")
+            return false
+        }
+    }
+
+    private func setZoom(_ factor: Double, on device: AVCaptureDevice, animated: Bool) -> Bool {
+        configure(device) {
+            let target = min(device.maxAvailableVideoZoomFactor,
+                             max(device.minAvailableVideoZoomFactor, CGFloat(factor) * wideReferenceZoom))
+            if animated {
+                device.ramp(toVideoZoomFactor: target, withRate: 8)
+            } else {
+                device.videoZoomFactor = target
+            }
         }
     }
 
     func applyZoom(_ displayFactor: Double) {
-        DispatchQueue.main.async { self.zoomDisplayFactor = displayFactor }
+        guard isReady, !isProcessing, availableZoomSteps.contains(displayFactor) else { return }
+        let token = generation
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice else { return }
-            let rawFactor = CGFloat(displayFactor) * self.wideReferenceZoom
-            let clamped = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, rawFactor))
-            try? device.lockForConfiguration()
-            device.ramp(toVideoZoomFactor: clamped, withRate: 8.0)
-            device.unlockForConfiguration()
+            guard let self, let device = self.activeDevice,
+                  self.setZoom(displayFactor, on: device, animated: true) else { return }
+            DispatchQueue.main.async {
+                if token == self.generation { self.zoomDisplayFactor = displayFactor }
+            }
         }
     }
 
     func focus(at normalizedPoint: CGPoint) {
+        guard isReady, !isProcessing else { return }
+        frameLock.lock()
+        let fullAspect = sourceAspect
+        frameLock.unlock()
+        let target = CGFloat(aspectRatio.widthOverHeight)
+        // The view already rotated the point to sensor coordinates. Undo the
+        // centered preview crop and the front camera's horizontal mirroring.
+        let x = 0.5 + (normalizedPoint.x - 0.5) * min(1, fullAspect / target)
+        let y = 0.5 + (normalizedPoint.y - 0.5) * min(1, target / fullAspect)
         sessionQueue.async { [weak self] in
-            guard let device = self?.activeDevice else { return }
-            try? device.lockForConfiguration()
-            if device.isFocusPointOfInterestSupported {
-                device.focusPointOfInterest = normalizedPoint
-                device.focusMode = .continuousAutoFocus
+            guard let self, let device = self.activeDevice else { return }
+            let point = CGPoint(x: x, y: device.position == .front ? 1 - y : y)
+            _ = self.configure(device) {
+                if device.isFocusPointOfInterestSupported, device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusPointOfInterest = point
+                    device.focusMode = .continuousAutoFocus
+                }
+                if device.isExposurePointOfInterestSupported, device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposurePointOfInterest = point
+                    device.exposureMode = .continuousAutoExposure
+                }
             }
-            if device.isExposurePointOfInterestSupported {
-                device.exposurePointOfInterest = normalizedPoint
-                device.exposureMode = .continuousAutoExposure
-            }
-            device.unlockForConfiguration()
         }
     }
 
     func selectPhotographer(_ id: String) {
-        selectedPhotographerId = id
-        let p = AIPhotographer.byId(id)
-        selectedFilterId = p.defaultFilterId
-        showToast("已切换 AI 摄影师 \(p.name)（\(p.role)）")
+        let photographer = AIPhotographer.byId(id)
+        selectedPhotographerId = photographer.id
+        selectedFilterId = photographer.defaultFilterId
+        showToast("已切换 AI 摄影师 \(photographer.name)（\(photographer.role)）")
     }
 
     func capturePhoto() {
+        guard isReady, !isProcessing, !isSaving else { return }
+        toastMessage = nil
+        isProcessing = true
+        let hasSubject = composition.hasSubject
+        let recipe = Recipe(date: Date(), filterId: selectedFilterId, photographerId: selectedPhotographerId,
+                            ratio: aspectRatio, exposureEV: exposureEV, autoRetouch: autoRetouch,
+                            sceneLabel: hasSubject ? composition.scene.rawValue : "未检测到主体",
+                            score: hasSubject ? composition.score : 0)
+        let flash = flashMode
         if enableHaptics { shutterHaptic.impactOccurred() }
         withAnimation(.easeOut(duration: 0.14)) { shutterFlash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             withAnimation(.easeOut(duration: 0.18)) { self.shutterFlash = false }
         }
-
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            let settings = AVCapturePhotoSettings()
-            if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
-                settings.flashMode = self.flashMode
+            guard self.session.isRunning, !self.session.isInterrupted,
+                  self.photoOutput.connection(with: .video)?.isActive == true else {
+                self.failProcessing("相机未就绪，请重试")
+                return
             }
+            let settings = AVCapturePhotoSettings()
+            if self.photoOutput.supportedFlashModes.contains(flash) { settings.flashMode = flash }
+            self.pendingCapture = (settings.uniqueID, recipe, nil)
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }
 
     func processImportedImage(_ uiImage: UIImage) {
-        guard let oriented = normalizeOrientation(uiImage),
-              let ci = CIImage(image: oriented) else { return }
-        processAndStorePhoto(rawCI: ci, saveToSystemLibrary: true)
+        guard !isProcessing else {
+            showToast("正在处理上一张照片，请稍后再导入")
+            return
+        }
+        isProcessing = true
+        let recipe = Recipe(date: Date(), filterId: "natural", photographerId: selectedPhotographerId,
+                            ratio: nil, exposureEV: 0, autoRetouch: autoRetouch,
+                            sceneLabel: "导入照片", score: 0)
+        processPhoto(recipe) { pipeline in pipeline.uprightOriginal(uiImage) }
+    }
+
+    private func processPhoto(_ recipe: Recipe, original: @escaping (FilmPipeline) -> UIImage?) {
+        imageQueue.async { [weak self] in
+            guard let self else { return }
+            autoreleasepool {
+                guard let source = original(self.pipeline),
+                      let final = self.pipeline.grade(source, filterId: recipe.filterId,
+                                                      photographerId: recipe.photographerId,
+                                                      exposureEV: recipe.exposureEV,
+                                                      autoRetouch: recipe.autoRetouch) else {
+                    self.failProcessing("无法处理照片，请重试")
+                    return
+                }
+                let item = CapturedPhoto(
+                    id: UUID().uuidString, createdAt: recipe.date, originalImage: source, finalImage: final,
+                    filterId: recipe.filterId, photographerId: recipe.photographerId,
+                    sceneLabel: recipe.sceneLabel, score: recipe.score, isImported: recipe.ratio == nil,
+                    exposureEV: recipe.exposureEV, autoRetouch: recipe.autoRetouch
+                )
+                DispatchQueue.main.async {
+                    self.isProcessing = false
+                    self.album.insert(item, at: 0)
+                    self.trimAlbum(keeping: item.id)
+                    if !item.isImported { self.saveToPhotosLibrary(item.finalImage) }
+                }
+            }
+        }
     }
 
     func regradePhoto(id: String, newFilterId: String) {
-        guard let idx = album.firstIndex(where: { $0.id == id }),
-              let ci = CIImage(image: album[idx].originalImage) else { return }
-        let photo = album[idx]
-        let retouch = autoRetouch ? pipeline.computeAutoRetouch(for: ci, photographerId: photo.photographerId) : nil
-        let preset = FilmPreset.byId(newFilterId)
-        let merged = CompositionSolver.merge(base: preset.params, extraEV: 0, retouch: retouch)
-        let graded = pipeline.apply(to: ci, params: merged, includeGrain: true)
-        let wm = enableWatermark ? (preset.name, AIPhotographer.byId(photo.photographerId).name) : nil
-        if let rendered = pipeline.renderUIImage(graded, watermark: wm) {
-            album[idx].filterId = newFilterId
-            album[idx].finalImage = rendered
+        guard !isProcessing, let photo = album.first(where: { $0.id == id }),
+              photo.filterId != newFilterId else { return }
+        isProcessing = true
+        imageQueue.async { [weak self] in
+            guard let self else { return }
+            let result = autoreleasepool {
+                self.pipeline.grade(photo.originalImage, filterId: newFilterId,
+                                    photographerId: photo.photographerId, exposureEV: photo.exposureEV,
+                                    autoRetouch: photo.autoRetouch)
+            }
+            DispatchQueue.main.async {
+                defer { self.isProcessing = false }
+                guard let index = self.album.firstIndex(where: { $0.id == id }) else { return }
+                guard let result else { self.showToast("调色失败，已保留原效果"); return }
+                var changed = photo
+                changed.filterId = newFilterId
+                changed.finalImage = result
+                self.album[index] = changed
+                self.trimAlbum(keeping: id)
+            }
+        }
+    }
+
+    // The workspace is transient. Bound full-resolution images by estimated
+    // decoded size as well as count; never evict the picture being edited.
+    private func trimAlbum(keeping id: String) {
+        var bytes = album.reduce(0) { $0 + $1.estimatedBytes }
+        while (album.count > 6 || bytes > 180 * 1024 * 1024),
+              let index = album.lastIndex(where: { $0.id != id }) {
+            bytes -= album.remove(at: index).estimatedBytes
+        }
+    }
+
+    private func failProcessing(_ message: String) {
+        DispatchQueue.main.async {
+            self.isProcessing = false
+            self.showToast(message)
         }
     }
 
     func saveToPhotosLibrary(_ image: UIImage) {
+        guard !isSaving, !isProcessing else { return }
+        toastMessage = nil
+        isSaving = true
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard let self else { return }
             guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { self?.showToast("请在设置中开启相册写入权限") }
+                self.finishSaving("未保存，请在系统设置中允许添加照片")
                 return
             }
             PHPhotoLibrary.shared().performChanges({
                 PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }) { ok, _ in
-                DispatchQueue.main.async {
-                    if ok { self?.showToast("已保存高清成片到系统相册") }
-                }
+            }) { success, _ in
+                self.finishSaving(success ? "已保存到系统相册" : "保存失败，请检查相册权限和可用空间后重试")
             }
         }
     }
 
-    func showToast(_ msg: String) {
+    private func finishSaving(_ message: String) {
         DispatchQueue.main.async {
-            self.toastMessage = msg
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                if self.toastMessage == msg { self.toastMessage = nil }
-            }
+            self.isSaving = false
+            self.showToast(message)
         }
     }
 
-    private func processAndStorePhoto(rawCI: CIImage, saveToSystemLibrary: Bool) {
-        let ratio = aspectRatio
-        let filterId = selectedFilterId
-        let photographerId = selectedPhotographerId
-        let ev = exposureEV
-        let doRetouch = autoRetouch
-        let doWatermark = enableWatermark
-        let compScore = composition.score
-        let compScene = composition.scene.rawValue
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            let cropped = self.pipeline.cropToAspect(rawCI, ratio: ratio)
-            guard let origImg = self.pipeline.renderUIImage(cropped, watermark: nil) else { return }
-
-            let retouch = doRetouch ? self.pipeline.computeAutoRetouch(for: cropped, photographerId: photographerId) : nil
-            let preset = FilmPreset.byId(filterId)
-            let merged = CompositionSolver.merge(base: preset.params, extraEV: ev, retouch: retouch)
-            let graded = self.pipeline.apply(to: cropped, params: merged, includeGrain: true)
-            let photographer = AIPhotographer.byId(photographerId)
-            let wm = doWatermark ? (preset.name, photographer.name) : nil
-            guard let finalImg = self.pipeline.renderUIImage(graded, watermark: wm) else { return }
-
-            let item = CapturedPhoto(
-                id: "doka_\(Int(Date().timeIntervalSince1970 * 1000))",
-                createdAt: Date(),
-                originalImage: origImg,
-                finalImage: finalImg,
-                filterId: filterId,
-                photographerId: photographerId,
-                sceneLabel: compScene,
-                score: compScore
-            )
-
-            DispatchQueue.main.async {
-                self.album.insert(item, at: 0)
-                if saveToSystemLibrary {
-                    self.saveToPhotosLibrary(finalImg)
-                }
-                self.showToast(doRetouch ? "\(photographer.name) 已精修直出 · 已存相册" : "成片已存入系统相册")
+    func showToast(_ message: String) {
+        DispatchQueue.main.async {
+            let id = UUID()
+            self.toastID = id
+            self.toastMessage = message
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                if self.toastID == id { self.toastMessage = nil }
             }
         }
-    }
-
-    private func normalizeOrientation(_ image: UIImage) -> UIImage? {
-        if image.imageOrientation == .up { return image }
-        UIGraphicsBeginImageContextWithOptions(image.size, false, image.scale)
-        image.draw(in: CGRect(origin: .zero, size: image.size))
-        let normalized = UIGraphicsGetImageFromCurrentImageContext()
-        UIGraphicsEndImageContext()
-        return normalized
     }
 }
 
 // MARK: - Live Video Stream Delegate
 extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let raw = CIImage(cvPixelBuffer: pixelBuffer)
-        let cropped = pipeline.cropToAspect(raw, ratio: aspectRatio)
-
-        let preset = FilmPreset.byId(selectedFilterId)
-        let merged = CompositionSolver.merge(base: preset.params, extraEV: exposureEV, retouch: nil)
-        let preview = pipeline.apply(to: cropped, params: merged, includeGrain: false)
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        frameLock.lock()
+        let options = preview
+        frameLock.unlock()
+        guard let options, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let raw = CIImage(cvPixelBuffer: buffer)
+        let cropped = pipeline.cropToAspect(raw, ratio: options.ratio)
+        let image: CIImage
+        if options.filterId == "natural" {
+            image = cropped
+        } else {
+            let base = FilmPreset.byId(options.filterId).params
+            let params = CompositionSolver.merge(base: base, extraEV: options.exposureEV, retouch: nil)
+            image = pipeline.apply(to: cropped, params: params, includeGrain: false)
+        }
 
         frameLock.lock()
-        _latestCIImage = preview
+        let current = preview == options
+        if current {
+            frame = image
+            sourceAspect = raw.extent.width / raw.extent.height
+        }
         frameLock.unlock()
+        guard current else { return }
 
-        analyzer.analyzeIfReady(ciImage: cropped, photographerId: selectedPhotographerId) { [weak self] newState in
-            guard let self else { return }
-            if newState.locked && !self.wasLocked && self.enableHaptics {
+        analyzer.analyzeIfReady(ciImage: cropped, photographerId: options.photographerId) { [weak self] state in
+            guard let self, self.isReady, self.generation == options.generation,
+                  self.selectedPhotographerId == options.photographerId, self.aspectRatio == options.ratio else { return }
+            if state.locked && !self.wasLocked && self.showAR && self.enableHaptics {
                 self.lockHaptic.impactOccurred()
             }
-            self.wasLocked = newState.locked
-            self.composition = newState
+            self.wasLocked = state.locked
+            self.composition = state
         }
     }
 }
 
-// MARK: - Full-Res Photo Capture Delegate
+// MARK: - Full-resolution stills
 extension CameraManager: AVCapturePhotoCaptureDelegate {
-    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        guard error == nil, let data = photo.fileDataRepresentation(), let uiImg = UIImage(data: data) else {
-            showToast("拍照失败，请重试")
-            return
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        let id = photo.resolvedSettings.uniqueID
+        let data = error == nil ? photo.fileDataRepresentation() : nil
+        sessionQueue.async { [weak self] in
+            guard let self, self.pendingCapture?.id == id else { return }
+            self.pendingCapture?.data = data
         }
-        guard let normalized = normalizeOrientation(uiImg), var ci = CIImage(image: normalized) else { return }
-        if currentPosition == .front {
-            ci = ci.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -ci.extent.width, y: 0))
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                     error: Error?) {
+        let id = resolvedSettings.uniqueID
+        sessionQueue.async { [weak self] in
+            guard let self, let shot = self.pendingCapture, shot.id == id else { return }
+            self.pendingCapture = nil
+            guard error == nil, let data = shot.data, let ratio = shot.recipe.ratio else {
+                self.failProcessing("拍照失败，请重试")
+                return
+            }
+            self.processPhoto(shot.recipe) { pipeline in
+                // The photo connection already encoded orientation and front-camera mirroring.
+                guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
+                return pipeline.renderUIImage(pipeline.cropToAspect(source, ratio: ratio))
+            }
         }
-        processAndStorePhoto(rawCI: ci, saveToSystemLibrary: true)
     }
 }
 
-// MARK: - 60fps Metal Viewfinder View
+// MARK: - Metal viewfinder
 struct MetalPreviewView: UIViewRepresentable {
     @ObservedObject var camera: CameraManager
 

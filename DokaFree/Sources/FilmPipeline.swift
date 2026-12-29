@@ -1,5 +1,6 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 import Metal
 import UIKit
 
@@ -13,7 +14,7 @@ final class FilmPipeline {
         if let dev {
             self.context = CIContext(mtlDevice: dev, options: [.cacheIntermediates: false])
         } else {
-            self.context = CIContext(options: [.useSoftwareRenderer: false])
+            self.context = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
         }
     }
 
@@ -33,6 +34,10 @@ final class FilmPipeline {
             cropRect.origin.y += (extent.height - newH) * 0.5
             cropRect.size.height = newH
         }
+        // Keep the crop inside the sensor bounds, on whole pixels.
+        cropRect = CGRect(x: cropRect.minX.rounded(), y: cropRect.minY.rounded(),
+                          width: cropRect.width.rounded(), height: cropRect.height.rounded())
+            .intersection(extent)
         return image.cropped(to: cropRect)
             .transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
     }
@@ -131,6 +136,13 @@ final class FilmPipeline {
             }
         }
 
+        // Split toning can reintroduce a colour cast after desaturation.
+        if params.mono {
+            let grayscale = CIFilter.colorControls()
+            grayscale.inputImage = img
+            grayscale.saturation = 0
+            if let out = grayscale.outputImage { img = out }
+        }
         return img.cropped(to: extent)
     }
 
@@ -158,35 +170,41 @@ final class FilmPipeline {
         )
     }
 
-    func renderUIImage(_ ciImage: CIImage, watermark: (filterName: String, photographerName: String)? = nil) -> UIImage? {
-        guard let cg = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
-        let base = UIImage(cgImage: cg)
-        guard let wm = watermark else { return base }
+    func renderUIImage(_ ciImage: CIImage, scale: CGFloat = 1) -> UIImage? {
+        let bounds = ciImage.extent
+        guard !bounds.isEmpty, !bounds.isInfinite,
+              let cg = context.createCGImage(ciImage, from: bounds) else { return nil }
+        return UIImage(cgImage: cg, scale: scale, orientation: .up)
+    }
 
-        let size = base.size
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { _ in
-            base.draw(in: CGRect(origin: .zero, size: size))
-            let pad = min(size.width, size.height) * 0.036
-            let fontSize = max(18, min(size.width, size.height) * 0.022)
-            let shadow = NSShadow()
-            shadow.shadowColor = UIColor.black.withAlphaComponent(0.6)
-            shadow.shadowBlurRadius = 6
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .medium),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.82),
-                .shadow: shadow
-            ]
-            let leftText = "DOKA FREE · \(wm.filterName) · \(wm.photographerName)" as NSString
-            let df = DateFormatter()
-            df.dateFormat = "yyyy.MM.dd"
-            let rightText = df.string(from: Date()) as NSString
-            let leftSize = leftText.size(withAttributes: attrs)
-            let rightSize = rightText.size(withAttributes: attrs)
-            leftText.draw(at: CGPoint(x: pad, y: size.height - pad - leftSize.height), withAttributes: attrs)
-            rightText.draw(at: CGPoint(x: size.width - pad - rightSize.width, y: size.height - pad - rightSize.height), withAttributes: attrs)
+    /// Materialize orientation once, preserving every pixel of an imported image.
+    func uprightOriginal(_ image: UIImage) -> UIImage? {
+        if image.imageOrientation == .up, image.cgImage != nil { return image }
+        guard let source = image.cgImage.map({ CIImage(cgImage: $0) }) ?? image.ciImage else { return nil }
+        let orientation: CGImagePropertyOrientation
+        switch image.imageOrientation {
+        case .up: orientation = .up
+        case .upMirrored: orientation = .upMirrored
+        case .down: orientation = .down
+        case .downMirrored: orientation = .downMirrored
+        case .left: orientation = .left
+        case .leftMirrored: orientation = .leftMirrored
+        case .right: orientation = .right
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: return nil
         }
+        return renderUIImage(source.oriented(orientation), scale: image.scale)
+    }
+
+    /// Both the first render and subsequent filter changes start from the same original.
+    func grade(_ original: UIImage, filterId: String, photographerId: String,
+               exposureEV: Double, autoRetouch: Bool) -> UIImage? {
+        if filterId == "natural" { return original }
+        guard let cgImage = original.cgImage,
+              let preset = FilmPreset.all.first(where: { $0.id == filterId }) else { return nil }
+        let source = CIImage(cgImage: cgImage)
+        let retouch = autoRetouch ? computeAutoRetouch(for: source, photographerId: photographerId) : nil
+        let params = CompositionSolver.merge(base: preset.params, extraEV: exposureEV, retouch: retouch)
+        return renderUIImage(apply(to: source, params: params), scale: original.scale)
     }
 }

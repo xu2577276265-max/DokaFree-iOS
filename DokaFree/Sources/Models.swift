@@ -248,6 +248,7 @@ public struct CompositionState: Equatable, Sendable {
     public var cue: String
     public var recommendedZoom: Double
     public var recommendedFilterId: String
+    public var hasSubject: Bool = true
 
     public static let initial = CompositionState(
         scene: .still,
@@ -255,11 +256,12 @@ public struct CompositionState: Equatable, Sendable {
         target: NormalizedPoint(x: 0.5, y: 0.35),
         tiltDeg: 0,
         levelOk: true,
-        score: 72,
+        score: 0,
         locked: false,
         cue: "正在扫描画面构图…",
         recommendedZoom: 1.0,
-        recommendedFilterId: "doka_portrait"
+        recommendedFilterId: "doka_portrait",
+        hasSubject: false
     )
 }
 

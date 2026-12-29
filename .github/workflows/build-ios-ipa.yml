@@ -2,44 +2,75 @@ name: Build Doka Free iOS IPA
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, feature/offline-photo-ai]
+    paths:
+      - 'DokaFree/**'
+      - 'Tests/**'
+      - 'UITests/**'
+      - 'Scripts/**'
+      - 'project.yml'
+      - '.github/workflows/build-ios-ipa.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: doka-iphone-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-ipa:
-    runs-on: macos-15
+  build-and-test:
+    if: github.event.repository.private == false
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode Project
-        run: xcodegen generate --spec project.yml
-
-      - name: Build Unsigned Release App
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode and run the composition checks
         run: |
-          xcodebuild \
-            -project DokaFree.xcodeproj \
-            -scheme DokaFree \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            clean build
-
-      - name: Package IPA
-        run: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/DokaFree.app Payload/
-          zip -r DokaFree-unsigned.ipa Payload
-
-      - name: Upload IPA Artifact
+          mkdir -p build/verification
+          xcodebuild -version | tee build/verification/xcode.txt
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate --spec project.yml
+          plutil -lint DokaFree/Info.plist
+          swiftc DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o build/composition
+          build/composition | tee build/verification/composition.txt
+      - name: Build and verify the unsigned arm64 payload
+        run: bash Scripts/package-iphone.sh
+      - name: Upload iPhone IPA and checksum
         uses: actions/upload-artifact@v4
         with:
           name: DokaFree-iOS-IPA
-          path: DokaFree-unsigned.ipa
-          retention-days: 30
+          path: |
+            build/iphone/DokaFree-unsigned.ipa
+            build/iphone/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Test offline Vision, film pipeline and UI on an iPhone simulator
+        run: bash Scripts/test-simulator.sh
+      - name: Collect the simulator results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DokaFree-verification
+          path: |
+            build/verification/*.txt
+            build/verification/summary.json
+            build/verification/screens/*
+          retention-days: 7
+      - name: Collect the Xcode project
+        if: success()
+        run: |
+          COPYFILE_DISABLE=1 zip -qry build/DokaFree-Xcode.zip \
+            DokaFree.xcodeproj DokaFree Tests UITests Scripts project.yml Docs README.md \
+            -x '*/xcuserdata/*' '*/.DS_Store'
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: DokaFree-Xcode
+          path: build/DokaFree-Xcode.zip
+          retention-days: 7

@@ -1,0 +1,225 @@
+import CoreImage
+import ImageIO
+import UIKit
+import Vision
+#if targetEnvironment(simulator)
+import CoreML
+#endif
+
+/// Analyze the unfiltered still. Cancelling the calling task also cancels the
+/// current Vision request and prevents the remaining requests from starting.
+enum OnDevicePhotoAnalyzer {
+    enum Failure: LocalizedError {
+        case unreadableImage
+        case visionUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadableImage: return "无法读取这张照片，请换一张照片再试。"
+            case .visionUnavailable: return "本机暂时无法分析照片，请稍后重试。"
+            }
+        }
+    }
+
+    static func analyze(_ image: UIImage) async throws -> PhotoInsights {
+        try Task.checkCancellation()
+        guard let pixels = image.cgImage.map({ CIImage(cgImage: $0) }) ?? image.ciImage else {
+            throw Failure.unreadableImage
+        }
+        return try await analyze(Source(pixels: pixels, orientation: exif(image.imageOrientation)))
+    }
+
+    static func analyze(_ image: CGImage,
+                        orientation: CGImagePropertyOrientation = .up) async throws -> PhotoInsights {
+        try await analyze(Source(pixels: CIImage(cgImage: image), orientation: orientation))
+    }
+
+    // CIImage is an immutable recipe. No mutable UIKit objects cross the actor boundary.
+    private struct Source: @unchecked Sendable {
+        let pixels: CIImage
+        let orientation: CGImagePropertyOrientation
+    }
+
+    private static func exif(_ orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+        // UIImage.Orientation and the EXIF enum use different raw values.
+        switch orientation {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
+        }
+    }
+
+    private static let worker = Worker()
+
+    private static func analyze(_ source: Source) async throws -> PhotoInsights {
+        let runner = RequestRunner()
+        return try await withTaskCancellationHandler {
+            let insights = try await worker.run(source, using: runner)
+            try Task.checkCancellation()
+            return insights
+        } onCancel: {
+            runner.cancel()
+        }
+    }
+
+    /// Serialize stills off the main actor so quick changes to the selected
+    /// photo do not run several large image pipelines at the same time.
+    private actor Worker {
+        private lazy var context = CIContext(options: [.cacheIntermediates: false])
+
+        func run(_ source: Source, using runner: RequestRunner) throws -> PhotoInsights {
+            try Task.checkCancellation()
+            let image = try autoreleasepool { try render(source) }
+            let handler = VNImageRequestHandler(cgImage: image, options: [:])
+
+            let labels = try runner.perform(VNClassifyImageRequest(), on: handler) { request in
+                (request.results ?? []).map { PhotoLabel($0.identifier, confidence: $0.confidence) }
+            }
+            let faceArea = try runner.perform(VNDetectFaceRectanglesRequest(), on: handler) { request in
+                (request.results ?? []).reduce(0.0) { largest, face in
+                    let box = face.boundingBox
+                    return max(largest, Double(box.width * box.height))
+                }
+            }
+            let scene = PhotoSceneClassifier.classify(
+                labels ?? [], largestFaceArea: faceArea ?? 0, brightness: brightness(of: image)
+            )
+            let aesthetics = try score(handler, using: runner)
+            let text = try recognizeText(handler, using: runner)
+            try Task.checkCancellation()
+            if labels == nil, text == nil, scene == .unknown {
+                guard case .score = aesthetics else { throw Failure.visionUnavailable }
+            }
+            return PhotoInsights(aesthetics: aesthetics, scene: scene,
+                                 tags: labels.map { PhotoSceneClassifier.tags(for: $0) }, text: text)
+        }
+
+        private func score(_ handler: VNImageRequestHandler,
+                           using runner: RequestRunner) throws -> PhotoInsights.Aesthetics {
+            guard #available(iOS 18.0, *) else { return .needsIOS18 }
+            #if compiler(>=6.0)
+            return try runner.perform(VNCalculateImageAestheticsScoresRequest(), on: handler) {
+                PhotoInsights.Aesthetics.fromVision($0.results?.first?.overallScore)
+            } ?? .unavailable
+            #else
+            // Xcode 15's SDK predates the aesthetics request.
+            return .unavailable
+            #endif
+        }
+
+        private func recognizeText(_ handler: VNImageRequestHandler,
+                                   using runner: RequestRunner) throws -> String? {
+            try Task.checkCancellation()
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            let supported = (try? request.supportedRecognitionLanguages()) ?? []
+            let languages = ["zh-Hans", "en-US", "zh-Hant"].filter { supported.contains($0) }
+            if languages.isEmpty {
+                request.automaticallyDetectsLanguage = true
+            } else {
+                request.recognitionLanguages = languages
+            }
+            return try runner.perform(request, on: handler) { completed in
+                (completed.results ?? []).compactMap {
+                    $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                }.filter { !$0.isEmpty }.joined(separator: "\n")
+            }
+        }
+
+        /// Compose EXIF rotation, translation and scaling before rasterizing.
+        /// The single upright RGBA8 analysis bitmap is at most 16 MiB.
+        private func render(_ source: Source) throws -> CGImage {
+            let bounds = source.pixels.extent
+            guard !bounds.isEmpty, !bounds.isInfinite, !bounds.isNull else {
+                throw Failure.unreadableImage
+            }
+            let upright = source.pixels.oriented(source.orientation)
+            let rect = upright.extent
+            let scale = min(1, 2048 / max(rect.width, rect.height))
+            let resized = upright
+                .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true)
+            let target = CGRect(x: 0, y: 0, width: max(1, (rect.width * scale).rounded()),
+                                height: max(1, (rect.height * scale).rounded()))
+            guard let image = context.createCGImage(resized, from: target, format: .RGBA8,
+                                                    colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else {
+                throw Failure.unreadableImage
+            }
+            return image
+        }
+
+        private func brightness(of image: CGImage) -> Double? {
+            let side = 32
+            guard let sample = CGContext(data: nil, width: side, height: side,
+                                         bitsPerComponent: 8, bytesPerRow: side,
+                                         space: CGColorSpaceCreateDeviceGray(),
+                                         bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let data = sample.data else { return nil }
+            sample.interpolationQuality = .medium
+            sample.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(side), height: CGFloat(side)))
+            return withExtendedLifetime(sample) {
+                let values = UnsafeRawBufferPointer(start: data, count: side * side)
+                return Double(values.reduce(0) { $0 + Int($1) }) / Double(values.count * 255)
+            }
+        }
+    }
+
+    /// Owned by a single task. Only the cancellation handler can race with
+    /// the worker, and the reference it reads is always protected by the lock.
+    private final class RequestRunner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var active: VNRequest?
+
+        func cancel() {
+            let request = lock.withLock { active }
+            request?.cancel()
+        }
+
+        #if targetEnvironment(simulator)
+        // A simulator may not expose the hardware accelerators available on
+        // an iPhone. Only select a CPU where Vision reports support for it.
+        private func configureSimulator(_ request: VNRequest) {
+            if #available(iOS 17.0, *) {
+                guard let stages = try? request.supportedComputeStageDevices else { return }
+                for (stage, devices) in stages {
+                    for device in devices {
+                        guard case .cpu = device else { continue }
+                        request.setComputeDevice(device, for: stage)
+                        break
+                    }
+                }
+            } else {
+                request.usesCPUOnly = true
+            }
+        }
+        #endif
+
+        /// A failed request yields nil. A successful request always invokes
+        /// its extractor, including when no labels or text were detected.
+        func perform<R: VNRequest, Value>(_ request: R, on handler: VNImageRequestHandler,
+                                          extract: (R) -> Value) throws -> Value? {
+            try Task.checkCancellation()
+            #if targetEnvironment(simulator)
+            configureSimulator(request)
+            #endif
+            lock.withLock { active = request }
+            defer { lock.withLock { active = nil } }
+            try Task.checkCancellation()
+            do {
+                try autoreleasepool { try handler.perform([request]) }
+            } catch {
+                try Task.checkCancellation()
+                return nil
+            }
+            try Task.checkCancellation()
+            return extract(request)
+        }
+    }
+}

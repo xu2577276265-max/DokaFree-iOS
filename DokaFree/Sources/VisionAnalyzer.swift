@@ -3,38 +3,61 @@ import CoreMotion
 import Foundation
 import Vision
 
-final class VisionAnalyzer {
+final class VisionAnalyzer: @unchecked Sendable {
     private let motionManager = CMMotionManager()
     private let queue = DispatchQueue(label: "com.dokafree.vision", qos: .userInitiated)
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private let ciContext = CIContext(options: [.cacheIntermediates: false])
 
-    private var isBusy = false
-    private var lastAnalysisTime: CFAbsoluteTime = 0
-    private var latestRollDeg: Double = 0
+    // Only the Vision queue mutates tracking. A new session starts without
+    // stale smoothing data, even if its predecessor is still cancelling.
+    private final class Session {
+        var photographerId: String?
+        var subject: NormalizedPoint?
+        var tilt: Double?
+    }
 
-    // EMA smoothing state for silky AR reticle motion
-    private var smoothSubX: Double = 0.5
-    private var smoothSubY: Double = 0.5
-    private var smoothTilt: Double = 0
+    // The source is immutable. Tracking stays on the serial queue and the
+    // original completion is invoked exclusively on the main queue.
+    private struct Frame: @unchecked Sendable {
+        let session: Session
+        let image: CIImage
+        let photographerId: String
+        let sensorRoll: Double?
+        let completion: (CompositionState) -> Void
+    }
 
+    // The camera's main, frame and Vision queues share only this gated state.
+    private let gate = NSLock()
+    private var session: Session?
+    private var busy = false
+    private var nextAnalysis = DispatchTime.now()
+    private var activeRequest: VNRequest?
+
+    deinit {
+        motionManager.stopDeviceMotionUpdates()
+    }
+
+    // Start/stop are serialized by CameraManager on the main queue. Publish
+    // the session only after startup and remove it before stopping motion.
     func startMotionUpdates() {
-        guard motionManager.isDeviceMotionAvailable, !motionManager.isDeviceMotionActive else { return }
-        motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
-        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let gravity = motion?.gravity else { return }
-            // Portrait hold roll angle in degrees
-            let rad = atan2(gravity.x, -gravity.y)
-            let deg = rad * 180.0 / .pi
-            if abs(deg) < 55 {
-                self.latestRollDeg = deg
-            }
+        guard gate.withLock({ session == nil }) else { return }
+        if motionManager.isDeviceMotionAvailable {
+            motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
+            motionManager.startDeviceMotionUpdates()
+        }
+        gate.withLock {
+            session = Session()
+            nextAnalysis = .now()
         }
     }
 
     func stopMotionUpdates() {
-        if motionManager.isDeviceMotionActive {
-            motionManager.stopDeviceMotionUpdates()
+        let request = gate.withLock {
+            session = nil
+            return activeRequest
         }
+        request?.cancel()
+        motionManager.stopDeviceMotionUpdates()
     }
 
     func analyzeIfReady(
@@ -42,83 +65,151 @@ final class VisionAnalyzer {
         photographerId: String,
         completion: @escaping (CompositionState) -> Void
     ) {
-        let now = CFAbsoluteTimeGetCurrent()
-        guard !isBusy, (now - lastAnalysisTime) >= 0.10 else { return }
-        isBusy = true
-        lastAnalysisTime = now
-        let sensorRoll = latestRollDeg
+        let accepted = gate.withLock { () -> Frame? in
+            let now = DispatchTime.now()
+            guard let session, !busy, now >= nextAnalysis else { return nil }
+            busy = true
+            nextAnalysis = now + .milliseconds(100)
+            // Pull only when a frame is accepted. No per-sample main-queue callbacks.
+            let roll = motionManager.deviceMotion.flatMap { Self.roll(from: $0.gravity) }
+            return Frame(session: session, image: ciImage, photographerId: photographerId,
+                         sensorRoll: roll, completion: completion)
+        }
+        guard let frame = accepted else { return }
 
         queue.async { [weak self] in
             guard let self else { return }
-            defer { self.isBusy = false }
-
-            // Downscale for fast Vision + color stats (~240px wide)
-            let extent = ciImage.extent
-            guard extent.width > 0, extent.height > 0 else { return }
-            let scale = min(1.0, 240.0 / max(extent.width, extent.height))
-            let small = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-
-            let faceReq = VNDetectFaceRectanglesRequest()
-            let saliencyReq = VNGenerateAttentionBasedSaliencyImageRequest()
-            let horizonReq = VNDetectHorizonRequest()
-
-            let handler = VNImageRequestHandler(ciImage: small, options: [:])
-            try? handler.perform([faceReq, saliencyReq, horizonReq])
-
-            // 1. Subject location & fill ratio (Face priority -> Attention Saliency fallback)
-            var hasFace = false
-            var subX = 0.5
-            var subY = 0.5
-            var fillRatio = 0.38
-
-            if let face = faceReq.results?.first {
-                hasFace = true
-                // Vision origin is bottom-left; convert to top-left UI coordinates
-                subX = Double(face.boundingBox.midX)
-                subY = 1.0 - Double(face.boundingBox.midY)
-                fillRatio = min(0.9, max(Double(face.boundingBox.width) * 1.5, Double(face.boundingBox.height) * 1.7))
-            } else if let sal = saliencyReq.results?.first, let box = sal.salientObjects?.first?.boundingBox {
-                subX = Double(box.midX)
-                subY = 1.0 - Double(box.midY)
-                fillRatio = min(0.9, max(Double(box.width), Double(box.height)))
-            }
-
-            // 2. Horizon tilt (Vision horizon fused with CoreMotion gyroscope)
-            var tiltDeg = sensorRoll
-            if let horizon = horizonReq.results?.first, horizon.confidence > 0.35 {
-                let visionDeg = Double(horizon.angle) * 180.0 / .pi
-                if abs(visionDeg) < 28 {
-                    tiltDeg = sensorRoll * 0.7 + visionDeg * 0.3
+            let state = autoreleasepool { self.analyze(frame) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // Keep at most one result queued while the UI is busy.
+                let current = self.gate.withLock {
+                    self.busy = false
+                    return self.session === frame.session
                 }
-            }
-
-            // 3. Fast color statistics (mean luminance, warmth, upper sky ratio)
-            let stats = self.extractColorStats(from: small)
-
-            // EMA smoothing
-            let alpha = 0.30
-            self.smoothSubX += (subX - self.smoothSubX) * alpha
-            self.smoothSubY += (subY - self.smoothSubY) * alpha
-            self.smoothTilt += (tiltDeg - self.smoothTilt) * alpha
-
-            let state = CompositionSolver.evaluate(CompositionInput(
-                photographerId: photographerId,
-                subject: NormalizedPoint(x: self.smoothSubX, y: self.smoothSubY),
-                subjectFillRatio: fillRatio,
-                hasFace: hasFace,
-                tiltDeg: self.smoothTilt,
-                meanLuminance: stats.meanL,
-                meanWarmth: stats.meanWarm,
-                upperSkyRatio: stats.upperSkyRatio
-            ))
-
-            DispatchQueue.main.async {
-                completion(state)
+                if current { frame.completion(state) }
             }
         }
     }
 
-    private func extractColorStats(from image: CIImage) -> (meanL: Double, meanWarm: Double, upperSkyRatio: Double) {
+    private static func roll(from gravity: CMAcceleration) -> Double? {
+        // Gravity projected onto a nearly flat phone cannot define a stable roll.
+        guard hypot(gravity.x, gravity.y) > 0.1 else { return nil }
+        let degrees = atan2(gravity.x, -gravity.y) * 180 / .pi
+        return abs(degrees) < 55 ? degrees : nil
+    }
+
+    // Separate requests so unsupported saliency or horizon detection cannot
+    // discard a valid face. Never hold the gate while Vision is running.
+    private func perform(_ request: VNRequest, on handler: VNImageRequestHandler,
+                         for frame: Frame) -> Bool {
+        let current = gate.withLock {
+            guard session === frame.session else { return false }
+            activeRequest = request
+            return true
+        }
+        guard current else { return false }
+        defer { gate.withLock { activeRequest = nil } }
+        do {
+            try handler.perform([request])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func analyze(_ frame: Frame) -> CompositionState {
+        let tracking = frame.session
+        guard gate.withLock({ session === tracking }) else { return .initial }
+        let extent = frame.image.extent
+        guard !extent.isEmpty, !extent.isInfinite, !extent.isNull else {
+            tracking.subject = nil
+            return .initial
+        }
+        let scale = min(1, 240 / max(extent.width, extent.height))
+        let small = frame.image
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let stats = extractColorStats(from: small)
+        let handler = VNImageRequestHandler(ciImage: small, options: [:])
+
+        // A covered lens or a near-uniform wall provides no position to track.
+        let faceRequest = VNDetectFaceRectanglesRequest()
+        let facesOK = stats.hasDetail && perform(faceRequest, on: handler, for: frame)
+        let face = facesOK ? faceRequest.results?.max {
+            $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
+        } : nil
+
+        var box = face?.boundingBox
+        var saliencyOK = false
+        if stats.hasDetail && box == nil {
+            let request = VNGenerateAttentionBasedSaliencyImageRequest()
+            saliencyOK = perform(request, on: handler, for: frame)
+            if saliencyOK { box = request.results?.first?.salientObjects?.first?.boundingBox }
+        }
+
+        let horizon = VNDetectHorizonRequest()
+        var tilt = frame.sensorRoll ?? 0
+        if stats.hasDetail, perform(horizon, on: handler, for: frame),
+           let result = horizon.results?.first, result.confidence > 0.35 {
+            let degrees = Double(result.angle) * 180 / .pi
+            if abs(degrees) < 28 {
+                tilt = frame.sensorRoll.map { $0 * 0.7 + degrees * 0.3 } ?? degrees
+            }
+        }
+        guard gate.withLock({ session === tracking }) else { return .initial }
+
+        // Start smoothing at the observed position, not a synthetic center.
+        if tracking.photographerId != frame.photographerId {
+            tracking.photographerId = frame.photographerId
+            tracking.subject = nil
+        }
+        let alpha = 0.30
+        let smoothTilt = tracking.tilt.map { $0 + (tilt - $0) * alpha } ?? tilt
+        tracking.tilt = smoothTilt
+        var fill = 0.0
+        if let box = box?.intersection(CGRect(x: 0, y: 0, width: 1, height: 1)),
+           !box.isEmpty, box.midX.isFinite, box.midY.isFinite,
+           face != nil || box.width * box.height < 0.98 {
+            // Vision coordinates start at the bottom left.
+            let x = Double(box.midX)
+            let y = 1 - Double(box.midY)
+            let old = tracking.subject ?? NormalizedPoint(x: x, y: y)
+            tracking.subject = NormalizedPoint(x: old.x + (x - old.x) * alpha,
+                                               y: old.y + (y - old.y) * alpha)
+            let width = Double(box.width)
+            let height = Double(box.height)
+            fill = min(0.9, face == nil ? max(width, height) : max(width * 1.5, height * 1.7))
+        } else {
+            tracking.subject = nil
+        }
+
+        var state = CompositionSolver.evaluate(CompositionInput(
+            photographerId: frame.photographerId,
+            subject: tracking.subject ?? NormalizedPoint(x: 0.5, y: 0.5),
+            subjectFillRatio: fill,
+            hasFace: face != nil && tracking.subject != nil,
+            tiltDeg: smoothTilt,
+            meanLuminance: stats.meanL,
+            meanWarmth: stats.meanWarm,
+            upperSkyRatio: stats.upperSkyRatio
+        ))
+        // Keep the level and target visible while looking for a subject.
+        // The placeholder position must never trigger a lock or a haptic.
+        state.hasSubject = tracking.subject != nil
+        if !state.hasSubject {
+            state.locked = false
+            state.score = 0
+            state.recommendedZoom = AIPhotographer.byId(frame.photographerId).preferredZoom
+            state.cue = !stats.hasDetail || facesOK || saliencyOK
+                ? "请把主体放入画面" : "暂时无法识别主体，正在重试…"
+        }
+        return state
+    }
+
+    private func extractColorStats(from image: CIImage) -> (
+        meanL: Double, meanWarm: Double, upperSkyRatio: Double, hasDetail: Bool
+    ) {
         let w = 32
         let h = 32
         let sx = CGFloat(w) / max(1, image.extent.width)
@@ -128,16 +219,18 @@ final class VisionAnalyzer {
             .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
 
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        ciContext.render(
-            tiny,
-            toBitmap: &pixels,
-            rowBytes: w * 4,
-            bounds: CGRect(x: 0, y: 0, width: w, height: h),
-            format: .RGBA8,
-            colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let address = buffer.baseAddress else { return }
+            ciContext.render(
+                tiny, toBitmap: address, rowBytes: w * 4,
+                bounds: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)),
+                format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()
+            )
+        }
 
         var sumL = 0.0
+        var minL = 1.0
+        var maxL = 0.0
         var sumWarm = 0.0
         var skyCount = 0
         let total = w * h
@@ -151,6 +244,8 @@ final class VisionAnalyzer {
                 let b = Double(pixels[p + 2]) / 255.0
                 let l = 0.299 * r + 0.587 * g + 0.114 * b
                 sumL += l
+                minL = min(minL, l)
+                maxL = max(maxL, l)
                 sumWarm += (r - b)
                 if y < upperRows && b > r + 0.08 && b > 0.35 && l > 0.35 {
                     skyCount += 1
@@ -160,7 +255,8 @@ final class VisionAnalyzer {
         return (
             sumL / Double(total),
             sumWarm / Double(total),
-            Double(skyCount) / Double(max(1, upperRows * w))
+            Double(skyCount) / Double(max(1, upperRows * w)),
+            maxL - minL >= 5.0 / 255.0
         )
     }
 }

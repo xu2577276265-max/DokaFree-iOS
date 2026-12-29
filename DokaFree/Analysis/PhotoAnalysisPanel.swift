@@ -1,0 +1,166 @@
+import SwiftUI
+import UIKit
+
+/// Place below the working print. Filter selection changes the preview, never
+/// the image passed to Vision. The enclosing editor owns the original photo.
+struct PhotoAnalysisPanel<Recommendations: View>: View {
+    let original: UIImage
+    @ViewBuilder var recommendations: (PhotoScene) -> Recommendations
+
+    @State private var report: PhotoInsights?
+    @State private var failed = false
+    @State private var retryID = UUID()
+    @State private var expanded = false
+
+    private struct RequestID: Hashable {
+        let image: ObjectIdentifier
+        let retry: UUID
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("AI 照片分析")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Label("原片 · 本机", systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let report {
+                results(report)
+            } else if failed {
+                HStack {
+                    Text("这张照片暂时无法分析")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    retryButton
+                }
+            } else {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text("正在本机分析原片…").font(.subheadline)
+                }
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 60)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: RequestID(image: ObjectIdentifier(original), retry: retryID)) {
+            report = nil
+            failed = false
+            expanded = false
+            do {
+                let result = try await OnDevicePhotoAnalyzer.analyze(original)
+                try Task.checkCancellation()
+                report = result
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    @ViewBuilder private func results(_ insights: PhotoInsights) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 28) {
+                sceneBlock(insights.scene)
+                scoreBlock(insights.aesthetics)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 12) {
+                sceneBlock(insights.scene)
+                scoreBlock(insights.aesthetics)
+            }
+        }
+        recommendations(insights.scene)
+        Divider()
+        VStack(alignment: .leading, spacing: 7) {
+            Text("物体标签").font(.subheadline.weight(.medium))
+            if let tags = insights.tags {
+                if tags.isEmpty {
+                    detail("未发现明显物体")
+                } else {
+                    Text(tags.joined(separator: "  ·  "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("ai.tags")
+                }
+            } else {
+                detail("本次未能获取标签")
+            }
+        }
+        VStack(alignment: .leading, spacing: 7) {
+            Text("文字识别").font(.subheadline.weight(.medium))
+            if let text = insights.text {
+                if text.isEmpty {
+                    detail("未发现文字")
+                } else {
+                    Text(text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(expanded ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .privacySensitive()
+                        .accessibilityIdentifier("ai.ocr")
+                    if text.count > 30 || text.split(separator: "\n").count >= 3 {
+                        Button(expanded ? "收起" : "展开全文") { expanded.toggle() }
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                    }
+                }
+            } else {
+                detail("本次文字识别失败")
+            }
+        }
+        if insights.tags == nil || insights.text == nil || insights.aesthetics == .unavailable {
+            retryButton
+        }
+    }
+
+    private func sceneBlock(_ scene: PhotoScene) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            detail("拍摄场景")
+            Label(scene.rawValue, systemImage: scene.icon)
+                .font(.title3.weight(.semibold))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ai.scene")
+    }
+
+    private func scoreBlock(_ score: PhotoInsights.Aesthetics) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            detail("美学评分")
+            switch score {
+            case .score(let value):
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("\(value)").monospacedDigit().font(.title3.weight(.semibold))
+                    Text("/ 100").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(value) 分，满分 100")
+            case .needsIOS18:
+                Text("需 iOS 18 或更新版本").font(.subheadline)
+            case .unavailable:
+                Text("暂不可用").font(.subheadline)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ai.score")
+    }
+
+    private var retryButton: some View {
+        Button("重新分析") { retryID = UUID() }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+    }
+
+    private func detail(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+}

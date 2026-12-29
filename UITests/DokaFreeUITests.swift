@@ -1,0 +1,111 @@
+import UIKit
+import XCTest
+
+/// These captures are actual simulator windows, using the production import,
+/// Vision and rendering pipeline. The only injected value is a local test image.
+final class DokaFreeUITests: XCTestCase {
+    private func snapshot(_ name: String) {
+        let attachment = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                       uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func makeCard() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600), format: format).image { context in
+            UIColor(red: 0.94, green: 0.91, blue: 0.83, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+            UIColor(red: 0.13, green: 0.27, blue: 0.25, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 140))
+            let dark = UIColor(red: 0.12, green: 0.16, blue: 0.15, alpha: 1)
+            ("PHOTO LAB" as NSString).draw(at: CGPoint(x: 50, y: 34), withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 58, weight: .medium),
+                .foregroundColor: UIColor.white
+            ])
+            ("DOKA 2026" as NSString).draw(at: CGPoint(x: 42, y: 184), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 128, weight: .bold),
+                .foregroundColor: dark
+            ])
+            ("胶片相机" as NSString).draw(at: CGPoint(x: 50, y: 350), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 72, weight: .semibold),
+                .foregroundColor: dark
+            ])
+            let colors: [UIColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen,
+                                     .systemTeal, .systemBlue, .systemIndigo, .systemPurple]
+            for (index, color) in colors.enumerated() {
+                color.setFill()
+                context.fill(CGRect(x: CGFloat(50 + index * 100), y: 490, width: 100, height: 58))
+            }
+        }
+    }
+
+    private func launch(with image: UIImage) throws -> XCUIApplication {
+        let app = XCUIApplication()
+        let data = try XCTUnwrap(image.jpegData(compressionQuality: 0.87))
+        let encoded = data.base64EncodedString()
+        XCTAssertLessThan(encoded.count, 200_000)
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["DOKA_UI_TEST_PHOTO"] = encoded
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    func testOfflineAnalysisAndRecommendation() throws {
+        #if targetEnvironment(simulator)
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "coffee", withExtension: "png"))
+        let image = try XCTUnwrap(UIImage(contentsOfFile: source.path))
+        let app = try launch(with: image)
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "ai.film."))
+        let choice = choices.firstMatch
+        guard choice.waitForExistence(timeout: 65) else {
+            snapshot("error-no-analysis")
+            XCTFail("No recommendations. \(app.debugDescription)")
+            return
+        }
+        XCTAssertTrue((1...2).contains(choices.count))
+        snapshot("01-analysis")
+        XCTAssertTrue(app.staticTexts["美食"].exists || choice.identifier == "ai.film.kodak_gold",
+                      "A coffee cup should select the food presets. Got \(choice.identifier).")
+        let label = choice.label
+        choice.tap()
+        let applied = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: applied)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 15), .completed)
+        snapshot("02-recommended-film")
+        let picker = app.buttons["studio.films"]
+        if picker.waitForExistence(timeout: 5) {
+            picker.tap()
+            let natural = app.buttons["原图直出"]
+            XCTAssertTrue(natural.waitForExistence(timeout: 5))
+            snapshot("04-film-menu")
+            if natural.exists { natural.tap() }
+        } else {
+            XCTFail("Cannot reach the film menu")
+        }
+        #else
+        throw XCTSkip("The injected input fixture is simulator-only.")
+        #endif
+    }
+
+    @MainActor
+    func testReadPrintedCard() throws {
+        #if targetEnvironment(simulator)
+        let app = try launch(with: makeCard())
+        let recognized = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "2026")).firstMatch
+        guard recognized.waitForExistence(timeout: 65) else {
+            snapshot("error-ocr")
+            XCTFail("OCR did not find the printed date. \(app.debugDescription)")
+            return
+        }
+        if !recognized.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        snapshot("03-ocr")
+        #else
+        throw XCTSkip("The injected input fixture is simulator-only.")
+        #endif
+    }
+}

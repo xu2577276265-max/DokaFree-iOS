@@ -1,23 +1,43 @@
-# Doka Free (iOS 原生 SwiftUI 版)
+# Doka Free · iPhone 离线 AI 胶片相机
 
-免费开源的类 Doka 相机 iOS 原生应用，基于 `SwiftUI + AVFoundation + Metal/CoreImage + Apple Vision + CoreMotion`，纯本地运行、无内购、无强制水印。
+独立相机，支持 iOS 16 及以上。iOS 18 起提供 Apple Vision 美学评分。取景、构图、照片分析与调色都在手机本地完成，无需 API 密钥、订阅或内购，成片无水印。
 
-## 核心特性
-- **真机多摄无缝切换**：自动识别三摄 / 双摄，支持 `0.5x / 1x / 2x / 3x` 物理镜头平滑变焦。
-- **Apple Vision + 陀螺仪 AR 绿圈构图**：实时人脸 (`VNDetectFaceRectanglesRequest`) + 注意力主体 (`VNGenerateAttentionBasedSaliencyImageRequest`) + 地平线倾角 (`VNDetectHorizonRequest` + `CMMotionManager`)，绿圈锁定自动触发震动触觉反馈。
-- **Metal 60fps 胶片实时取景 + 9 款经典滤镜**：`Doka 人像`、`Kodak 400`、`Fuji CC`、`Fuji NC`、`Agfa 400`、`Gold 200`、`Cine 800T`、`HP5 黑白`、`原图直出`。
-- **4 位 AI 摄影师 + 拍完自动精修**：`Romy`（人像）、`Nick`（风景）、`Mina`（美食）、`Koji`（扫街），拍完直接写入 iPhone 系统相册，内置工作台支持长按对比原图与无损换滤镜。
+基于 [csy9707/1](https://github.com/csy9707/1) 的 `51294e5` 开发。原版来源保留在 Git 历史和 [原版验证分支](https://github.com/xu2577276265-max/DokaFree-iOS/tree/verify/original) 中。
 
-## 两种安装到 iPhone 的方法
+## 在 Windows 和 iPhone 上使用
 
-### 方法 A：免费 GitHub Actions 自动云端出 `.ipa`（无需本地装 Xcode）
-1. 在 GitHub 新建一个私有或公开仓库，把本目录（`doka_ios/` 里的全部文件，含 `.github/workflows/build-ios-ipa.yml`）推送上去。
-2. 打开仓库 **Actions → Build Doka Free iOS IPA**，等待约 2 分钟编译完成。
-3. 在产物（Artifacts）中下载 `DokaFree-iOS-IPA`，解压得到 `DokaFree-unsigned.ipa`。
-4. 用 **AltStore / SideStore / Sideloadly / TrollStore** 直接安装到 iPhone（普通免费 Apple ID 即可自签安装）。
+1. 打开 [构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions)，原版对照选 **Verify original Doka Free**，AI 版选 **Build Doka Free iOS IPA**。
+2. 下载对应的 `DokaFree-original` 或 `DokaFree-iOS-IPA` 文件，解压后得到 `DokaFree-unsigned.ipa`。
+3. 按 [Windows 免费签名安装步骤](Docs/Windows安装.md) 在自己的 iPhone 上安装。免费个人签名需要定期刷新。无需把 Apple 密码或证书交给本仓库。
+4. 先检查相机取景、九档胶片、四位摄影师和 AR 绿圈，再用 AI 版验证新功能。两版沿用同一 Bundle ID，先保存需要保留的照片。
 
-### 方法 B：Mac 装 Xcode 后 USB 直装到 iPhone
-1. 安装 Xcode 与 XcodeGen：`brew install xcodegen`
-2. 在本目录生成工程：`xcodegen generate`
-3. 双击打开 `DokaFree.xcodeproj` → **Signing & Capabilities** 勾选 `Automatically manage signing` 并选择你的免费个人 Apple ID。
-4. 插上 iPhone，顶部设备选你的真机，按 `Cmd + R` 安装（首次运行需在 iPhone `设置 → 通用 → VPN与设备管理` 信任开发者证书）。
+## 拍照与分析
+
+- 打开 Doka Free，选择 Romy 人像、Nick 风景、Mina 美食或 Koji 街拍。点击画面聚焦，对齐构图圈，按快门拍照。允许添加照片后会自动保存成片。
+- 点击左下角的 **AI 分析** 查看刚才的照片。也可点右上角的导入图标分析系统相机拍过的照片。无需授权整个照片库。
+- 工作台显示原片的场景、美学评分、物体标签和可选取的 OCR 文字。点击推荐胶片预览，按住画面对比原片，点 **保存到相册** 另存。
+- 工作台临时保留最近照片，重启后清空。导入和分析不会自动保存副本。开启飞行模式时请使用已在手机上的照片。
+
+[功能与实现说明](Docs/功能与验证.md) · [iPhone 真机验收单](Docs/真机验收.md)
+
+## 在 Mac 上开发
+
+使用带有 iOS 18 或更新 SDK 的 Xcode 16 以上版本。推荐从成功构建的 `DokaFree-Xcode` 下载带工程的源代码，也可用 XcodeGen 从仓库生成。
+
+```sh
+brew install xcodegen
+xcodegen generate --spec project.yml
+open DokaFree.xcodeproj
+```
+
+选择 DokaFree scheme。模拟器可用 ⌘U 运行测试。真机调试需在 Signing & Capabilities 设置自己的 Team 和唯一 Bundle Identifier，再选中连接的 iPhone 按 ⌘R。iOS 16/17 保留标签、OCR、场景与推荐，评分区域提示系统版本。
+
+```sh
+mkdir -p build
+swiftc DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o build/composition
+build/composition
+bash Scripts/test-simulator.sh
+bash Scripts/package-iphone.sh
+```
+
+构建产物分别放在 `build/verification` 和 `build/iphone`。模拟器可测试工作台、图像处理与受支持的 Vision 模型。真实镜头、陀螺仪和震动请用 iPhone 验证。应用依赖均为苹果系统框架，XcodeGen 仅用于生成工程。

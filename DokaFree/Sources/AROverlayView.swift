@@ -6,7 +6,7 @@ struct AROverlayView: View {
     let showAR: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !showAR || !state.locked)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let w = size.width
@@ -28,10 +28,10 @@ struct AROverlayView: View {
 
                 guard showAR else { return }
 
-                let tx = state.target.x * w
-                let ty = state.target.y * h
-                let sx = state.subject.x * w
-                let sy = state.subject.y * h
+                let tx = CGFloat(state.target.x) * w
+                let ty = CGFloat(state.target.y) * h
+                let sx = CGFloat(state.subject.x) * w
+                let sy = CGFloat(state.subject.y) * h
                 let emerald = Color(red: 0.204, green: 0.827, blue: 0.600)
                 let amber = Color(red: 0.984, green: 0.749, blue: 0.141)
 
@@ -61,7 +61,7 @@ struct AROverlayView: View {
 
                 // 3. Guidance Dashed Line
                 let dist = hypot(tx - sx, ty - sy)
-                if !state.locked && dist > 14 {
+                if state.hasSubject && !state.locked && dist > 14 {
                     var guide = Path()
                     guide.move(to: CGPoint(x: sx, y: sy))
                     guide.addLine(to: CGPoint(x: tx, y: ty))
@@ -73,12 +73,14 @@ struct AROverlayView: View {
                 }
 
                 // 4. Subject Floating Dot
-                let dotR: CGFloat = state.locked ? 4.5 : 5.5
-                let dotRect = CGRect(x: sx - dotR, y: sy - dotR, width: dotR * 2, height: dotR * 2)
-                ctx.fill(Path(ellipseIn: dotRect), with: .color(state.locked ? emerald : amber))
+                if state.hasSubject {
+                    let dotR: CGFloat = state.locked ? 4.5 : 5.5
+                    let dotRect = CGRect(x: sx - dotR, y: sy - dotR, width: dotR * 2, height: dotR * 2)
+                    ctx.fill(Path(ellipseIn: dotRect), with: .color(state.locked ? emerald : amber))
+                }
 
                 // 5. Doka Signature Floating Green Circle (绿圈)
-                let pulse = sin(t * 4.5) * 2.0
+                let pulse = CGFloat(sin(t * 4.5)) * 2
                 let radius: CGFloat = state.locked ? (25 + pulse * 0.5) : 23
 
                 if state.locked {
