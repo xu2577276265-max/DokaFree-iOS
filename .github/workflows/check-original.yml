@@ -24,6 +24,8 @@ jobs:
           bash Scripts/prepare-xcodegen.sh
           git archive 51294e5119c6cfca3fe5fe12feb03a9b1da2492e >/dev/null
       - name: Build original Swift sources and smoke test
+        env:
+          DOKA_VERIFY_ORIGINAL_FEATURES: "1"
         run: bash Scripts/check-original.sh
       - uses: actions/upload-artifact@v6
         if: always()
