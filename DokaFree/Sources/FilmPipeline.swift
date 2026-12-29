@@ -202,7 +202,7 @@ final class FilmPipeline {
                                                     colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return image }
         let request = VNDetectFaceRectanglesRequest()
         #if targetEnvironment(simulator)
-        request.usesCPUOnly = true
+        configureSimulatorVision(request)
         #endif
         do {
             try VNImageRequestHandler(cgImage: thumbnail, options: [:]).perform([request])
@@ -225,9 +225,14 @@ final class FilmPipeline {
                    width: box.width * extent.width, height: box.height * extent.height)
         }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        let boxes = faces.map { $0.intersection(unit) }
-            .filter { !$0.isEmpty && $0.width * $0.height >= 0.002 }
-            .sorted { $0.width * $0.height > $1.width * $1.height }
+        func area(_ box: CGRect) -> CGFloat { box.width * box.height }
+        var boxes: [CGRect] = []
+        for face in faces {
+            let box = face.intersection(unit)
+            guard !box.isEmpty, area(box) >= 0.002, !boxes.contains(box) else { continue }
+            boxes.append(box)
+        }
+        boxes.sort { area($0) > area($1) }
         guard !boxes.isEmpty, let scene = luminance(sample) else { return image }
         var result = image
         for box in boxes.prefix(4) {
@@ -249,10 +254,12 @@ final class FilmPipeline {
             let adjusted: CIImage?
             if ev > 0 {
                 // In linear light x + k*x*(1-x) lifts shadows and pins white.
-                let k = CGFloat(pow(2.0, ev) - 1)
+                let multiplier: Double = exp2(ev)
+                let linear: CGFloat = CGFloat(multiplier)
+                let quadratic: CGFloat = CGFloat(1.0 - multiplier)
                 let curve = CIFilter.colorPolynomial()
                 curve.inputImage = image
-                let coefficients = CIVector(x: 0, y: 1 + k, z: -k, w: 0)
+                let coefficients = CIVector(x: 0, y: linear, z: quadratic, w: 0)
                 curve.redCoefficients = coefficients
                 curve.greenCoefficients = coefficients
                 curve.blueCoefficients = coefficients

@@ -182,32 +182,13 @@ enum OnDevicePhotoAnalyzer {
             request?.cancel()
         }
 
-        #if targetEnvironment(simulator)
-        // A simulator may not expose the hardware accelerators available on
-        // an iPhone. Only select a CPU where Vision reports support for it.
-        private func configureSimulator(_ request: VNRequest) {
-            if #available(iOS 17.0, *) {
-                guard let stages = try? request.supportedComputeStageDevices else { return }
-                for (stage, devices) in stages {
-                    for device in devices {
-                        guard case .cpu = device else { continue }
-                        request.setComputeDevice(device, for: stage)
-                        break
-                    }
-                }
-            } else {
-                request.usesCPUOnly = true
-            }
-        }
-        #endif
-
         /// A failed request yields nil. A successful request always invokes
         /// its extractor, including when no labels or text were detected.
         func perform<R: VNRequest, Value>(_ request: R, on handler: VNImageRequestHandler,
                                           extract: (R) -> Value) throws -> Value? {
             try Task.checkCancellation()
             #if targetEnvironment(simulator)
-            configureSimulator(request)
+            configureSimulatorVision(request)
             #endif
             lock.withLock { active = request }
             defer { lock.withLock { active = nil } }
@@ -223,3 +204,22 @@ enum OnDevicePhotoAnalyzer {
         }
     }
 }
+
+#if targetEnvironment(simulator)
+// A simulator may not expose the hardware accelerators available on
+// an iPhone. Only select a CPU where Vision reports support for it.
+func configureSimulatorVision(_ request: VNRequest) {
+    if #available(iOS 17.0, *) {
+        guard let stages = try? request.supportedComputeStageDevices else { return }
+        for (stage, devices) in stages {
+            for device in devices {
+                guard case .cpu = device else { continue }
+                request.setComputeDevice(device, for: stage)
+                break
+            }
+        }
+    } else {
+        request.usesCPUOnly = true
+    }
+}
+#endif

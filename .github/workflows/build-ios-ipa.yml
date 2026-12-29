@@ -37,7 +37,7 @@ jobs:
           (inputs.runner == 'macos-26' && 'macos-26') ||
           ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios18')) && 'macos-15-intel') ||
           'macos-15' }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
         with:

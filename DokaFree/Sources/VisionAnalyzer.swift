@@ -124,6 +124,9 @@ final class VisionAnalyzer: @unchecked Sendable {
         }
         guard current else { return false }
         defer { gate.withLock { activeRequest = nil } }
+        #if targetEnvironment(simulator)
+        configureSimulatorVision(request)
+        #endif
         do {
             try handler.perform([request])
             return true
@@ -147,7 +150,12 @@ final class VisionAnalyzer: @unchecked Sendable {
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let stats = extractColorStats(from: small)
+        #if targetEnvironment(simulator)
+        guard let bitmap = ciContext.createCGImage(small, from: small.extent.integral) else { return .initial }
+        let handler = VNImageRequestHandler(cgImage: bitmap, options: [:])
+        #else
         let handler = VNImageRequestHandler(ciImage: small, options: [:])
+        #endif
 
         // A covered lens or a near-uniform wall provides no position to track.
         let faceRequest = VNDetectFaceRectanglesRequest()
