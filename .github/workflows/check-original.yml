@@ -1,0 +1,40 @@
+name: Verify original Doka Free
+
+on:
+  push:
+    branches: [verify/original]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  original:
+    if: github.event.repository.private == false
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Inspect the original Xcode project
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+          git archive 51294e5119c6cfca3fe5fe12feb03a9b1da2492e >/dev/null
+      - name: Build original Swift sources and smoke test
+        run: bash Scripts/check-original.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DokaFree-original
+          path: |
+            build/original/DokaFree-unsigned.ipa
+            build/original/SHA256SUMS
+            build/original/*.png
+            build/original/*.txt
+          retention-days: 7

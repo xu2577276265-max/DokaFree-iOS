@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/build/original"
+base="51294e5119c6cfca3fe5fe12feb03a9b1da2492e"
+mkdir -p "$out"
+checkout="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/original.XXXXXX")"
+git -C "$root" archive "$base" | tar -x -C "$checkout"
+cd "$checkout"
+{
+    echo "Source: csy9707/1 @ $base"
+    xcodebuild -version
+    xcodegen --version
+} | tee "$out/environment.txt"
+
+swiftc DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o "$checkout/composition-tests"
+"$checkout/composition-tests" | tee "$out/composition.txt"
+xcodegen generate --spec project.yml
+
+# XcodeGen can replace custom usage descriptions when info.properties is absent.
+# Inspect the generated product, then retry with just the build settings repaired.
+build_app() {
+    xcodebuild -quiet -project DokaFree.xcodeproj -scheme DokaFree \
+        -configuration Release -destination 'generic/platform=iOS' \
+        -derivedDataPath "$checkout/derived" CODE_SIGNING_ALLOWED=NO \
+        CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" "$@" build
+}
+app="$checkout/derived/Build/Products/Release-iphoneos/DokaFree.app"
+plist="$app/Info.plist"
+has_descriptions() {
+    for key in NSCameraUsageDescription NSPhotoLibraryAddUsageDescription NSMotionUsageDescription; do
+        /usr/libexec/PlistBuddy -c "Print $key" "$plist" >/dev/null || return 1
+    done
+}
+if build_app 2>&1 | tee "$out/xcode.txt" && has_descriptions; then
+    echo "Original build passed with camera, motion and photos usage descriptions." | tee -a "$out/environment.txt"
+else
+    echo "Original build or usage descriptions failed. Retrying with SWIFT_VERSION=5.0 and the original Info.plist. No Swift source changes." | tee -a "$out/environment.txt"
+    git -C "$root" show "$base:DokaFree/Info.plist" >DokaFree/Info.plist
+    build_app SWIFT_VERSION=5.0 2>&1 | tee "$out/retry.txt"
+    has_descriptions
+fi
+xcrun lipo -verify_arch arm64 "$app/DokaFree"
+mkdir Payload
+ditto "$app" Payload/DokaFree.app
+COPYFILE_DISABLE=1 zip -qry "$out/DokaFree-unsigned.ipa" Payload
+(cd "$out" && unzip -tq DokaFree-unsigned.ipa && shasum -a 256 DokaFree-unsigned.ipa | tee SHA256SUMS)
+
+udid="$(python3 "$root/Scripts/choose-simulator.py")"
+xcrun simctl boot "$udid" || xcrun simctl list devices booted
+xcodebuild -quiet -project DokaFree.xcodeproj -scheme DokaFree -configuration Debug \
+    -destination "id=$udid" -derivedDataPath "$checkout/derived" \
+    SWIFT_VERSION=5.0 build
+xcrun simctl bootstatus "$udid" -b
+xcrun simctl install "$udid" "$checkout/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
+xcrun simctl privacy "$udid" grant camera com.dokafree.camera || true
+xcrun simctl launch "$udid" com.dokafree.camera
+sleep 4
+xcrun simctl io "$udid" screenshot "$out/00-original-simulator.png"
+xcrun simctl spawn "$udid" launchctl list | grep com.dokafree.camera
