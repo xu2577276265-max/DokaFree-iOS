@@ -10,10 +10,10 @@ out="$(cd "$out" && pwd)"
 cd "$checkout"
 test -d DokaFree.xcodeproj
 udid="$(python3 "$root/Scripts/choose-simulator.py")"
-xcrun simctl boot "$udid" || xcrun simctl list devices booted
 xcodebuild -quiet -project DokaFree.xcodeproj -scheme DokaFree -configuration Debug \
     -destination "id=$udid" -derivedDataPath "$checkout/derived" \
     SWIFT_VERSION=5.0 build
+xcrun simctl boot "$udid" || xcrun simctl list devices booted
 xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$checkout/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
 xcrun simctl privacy "$udid" grant camera com.dokafree.camera || true

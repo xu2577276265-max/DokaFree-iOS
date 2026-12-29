@@ -3,15 +3,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out="$PWD/build/verification"
 mkdir -p "$out"
-work="$(mktemp -d "$out/ios.XXXXXX")"
-device="$(python3 Scripts/choose-simulator.py)"
-xcrun simctl boot "$device" || xcrun simctl list devices booted
-# Compile while the simulator initializes. A broken test target should fail
-# quickly even if the OS is still migrating its data on a new runner.
+# Compile before starting the simulator on a cold CI runner. iOS data
+# migration and clang module compilation contend for the same CPU cores.
+mode="${1:-all}"
+if [[ "$mode" == run ]]; then
+    work="$(cat "$out/test-work")"
+    device="$(cat "$work/udid")"
+else
+    work="$(mktemp -d "$out/ios.XXXXXX")"
+    xcrun simctl list runtimes | tee "$out/runtimes.txt"
+    device="$(python3 Scripts/choose-simulator.py)"
+    echo "$device" >"$work/udid"
+    echo "$work" >"$out/test-work"
+fi
 build_args=(-project DokaFree.xcodeproj -scheme DokaFree -configuration Debug
             -destination "id=$device" -derivedDataPath "$work/derived"
             -parallel-testing-enabled NO)
-xcodebuild "${build_args[@]}" build-for-testing 2>&1 | tee "$out/test-build.txt"
+if [[ "$mode" != run ]]; then
+    xcodebuild "${build_args[@]}" build-for-testing 2>&1 | tee "$out/test-build.txt"
+    if [[ "$mode" == build ]]; then exit 0; fi
+fi
+xcrun simctl boot "$device" || xcrun simctl list devices booted
 xcrun simctl bootstatus "$device" -b
 xcrun simctl list devices booted | tee "$out/device.txt"
 
