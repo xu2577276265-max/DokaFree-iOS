@@ -18,8 +18,8 @@ app="$work/derived/Build/Products/Release-iphoneos/DokaFree.app"
 test -d "$app"
 plutil -lint "$app/Info.plist"
 executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")"
-xcrun lipo -verify_arch arm64 "$app/$executable"
-for permission in NSCameraUsageDescription NSPhotoLibraryAddUsageDescription; do
+xcrun lipo "$app/$executable" -verify_arch arm64
+for permission in NSCameraUsageDescription NSPhotoLibraryAddUsageDescription NSMotionUsageDescription; do
     test -n "$(/usr/libexec/PlistBuddy -c "Print $permission" "$app/Info.plist")"
 done
 

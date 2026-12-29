@@ -51,7 +51,7 @@ PY
     build_app 2>&1 | tee "$out/retry.txt"
     has_descriptions
 fi
-xcrun lipo -verify_arch arm64 "$app/DokaFree"
+xcrun lipo "$app/DokaFree" -verify_arch arm64
 for file in DokaFree/Sources/*.swift; do
     git -C "$root" show "$base:$file" | cmp - "$file"
 done
