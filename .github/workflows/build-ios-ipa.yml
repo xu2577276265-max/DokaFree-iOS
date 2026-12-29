@@ -38,8 +38,6 @@ jobs:
           ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios18')) && 'macos-15-intel') ||
           'macos-15' }}
     timeout-minutes: 45
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,7 +51,7 @@ jobs:
       - name: Prepare Xcode
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install xcodegen
+          bash Scripts/prepare-xcodegen.sh
       - name: Verify and archive the original camera
         if: inputs.original || (github.event_name == 'push' && startsWith(github.ref_name, 'feature/')) || github.ref_name == 'verify/ios26'
         id: original

@@ -13,8 +13,6 @@ jobs:
     if: github.event.repository.private == false
     runs-on: macos-26-intel
     timeout-minutes: 25
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
       - uses: actions/checkout@v6
         with:
@@ -23,7 +21,7 @@ jobs:
       - name: Inspect the original Xcode project
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install xcodegen
+          bash Scripts/prepare-xcodegen.sh
           git archive 51294e5119c6cfca3fe5fe12feb03a9b1da2492e >/dev/null
       - name: Build original Swift sources and smoke test
         run: bash Scripts/check-original.sh
