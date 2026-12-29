@@ -27,8 +27,13 @@ if test -d "$work/Tests.xcresult"; then
     fi
 fi
 if [[ $status -eq 0 ]]; then
-    test -s "$out/screens/01-analysis.png"
-    test -s "$out/screens/02-recommended-film.png"
-    test -s "$out/screens/03-ocr.png"
+    for image in 01-analysis 02-recommended-film 03-ocr 04-film-menu \
+        05-film-prints 06-photographers 07-composition 08-camera-controls \
+        09-portrait 10-landscape 11-night; do
+        if [[ ! -s "$out/screens/$image.png" ]]; then
+            echo "::error::Missing screenshot $image"
+            status=1
+        fi
+    done
 fi
 exit "$status"

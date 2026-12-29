@@ -45,13 +45,56 @@ final class DokaFreeUITests: XCTestCase {
 
     private func launch(with image: UIImage) throws -> XCUIApplication {
         let app = XCUIApplication()
-        let data = try XCTUnwrap(image.jpegData(compressionQuality: 0.87))
-        let encoded = data.base64EncodedString()
-        XCTAssertLessThan(encoded.count, 200_000)
+        // Keep launch arguments comfortably below the simulator's process limit.
+        var encoded = try XCTUnwrap(image.jpegData(compressionQuality: 0.87)).base64EncodedString()
+        for side: CGFloat in [720, 560, 440] where encoded.count > 100_000 {
+            let scaled = try XCTUnwrap(image.preparingThumbnail(of: CGSize(width: side, height: side)))
+            encoded = try XCTUnwrap(scaled.jpegData(compressionQuality: 0.8)).base64EncodedString()
+        }
+        XCTAssertLessThan(encoded.count, 125_000)
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["DOKA_UI_TEST_PHOTO"] = encoded
         app.launch()
         return app
+    }
+
+    @MainActor
+    private func checkScene(_ file: String, ext: String, screenshot: String,
+                            scene: String, expectedFilms: Set<String>) throws {
+        #if targetEnvironment(simulator)
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: file, withExtension: ext))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)))
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "ai.film."))
+        guard choices.firstMatch.waitForExistence(timeout: 65) else {
+            snapshot("error-" + file)
+            XCTFail("Missing recommendations. \(app.debugDescription)")
+            return
+        }
+        snapshot(screenshot)
+        let identifiers = Set(choices.allElementsBoundByIndex.map { $0.identifier })
+        let expected = Set(expectedFilms.map { "ai.film." + $0 })
+        XCTAssertEqual(identifiers, expected, "Expected \(scene). \(app.debugDescription)")
+        #else
+        throw XCTSkip("The injected input fixture is simulator-only.")
+        #endif
+    }
+
+    @MainActor
+    func testPortrait() throws {
+        try checkScene("portrait", ext: "png", screenshot: "09-portrait", scene: "人像",
+                       expectedFilms: ["doka_portrait", "kodak_portra"])
+    }
+
+    @MainActor
+    func testLandscape() throws {
+        try checkScene("landscape", ext: "jpg", screenshot: "10-landscape", scene: "风景",
+                       expectedFilms: ["fuji_chrome", "agfa_vista"])
+    }
+
+    @MainActor
+    func testNightSkyline() throws {
+        try checkScene("night", ext: "jpg", screenshot: "11-night", scene: "夜景",
+                       expectedFilms: ["cinestill_800t", "ilford_hp5"])
     }
 
     @MainActor

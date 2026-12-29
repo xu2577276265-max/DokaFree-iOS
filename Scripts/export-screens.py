@@ -5,7 +5,11 @@ import re
 import shutil
 import sys
 
-LABEL = re.compile(r"\b(?:\d\d-[a-z][a-z-]+|error-[a-z-]+)")
+LABEL = re.compile(
+    r"00-original-simulator|01-analysis|02-recommended-film|03-ocr|04-film-menu|"
+    r"05-film-prints|06-photographers|07-composition|08-camera-controls|"
+    r"09-portrait|10-landscape|11-night|error-[a-z-]+"
+)
 
 
 def named_files(node, source):
@@ -15,6 +19,8 @@ def named_files(node, source):
     if isinstance(node, dict):
         values = [v for v in node.values() if isinstance(v, str)]
         names = [Path(v).name for v in values if v.lower().endswith(".png")]
+        if isinstance(node.get("exportedFileName"), str):
+            names.insert(0, Path(node["exportedFileName"]).name)
         label = LABEL.search(" ".join(values))
         if label:
             for name in names:
