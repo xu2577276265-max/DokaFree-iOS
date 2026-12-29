@@ -11,7 +11,7 @@ cd "$checkout"
 {
     echo "Source: csy9707/1 @ $base"
     xcodebuild -version
-    xcodegen --version
+    xcodegen --version || xcodegen version || command -v xcodegen
 } | tee "$out/environment.txt"
 
 swiftc DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o "$checkout/composition-tests"
@@ -38,10 +38,26 @@ if build_app 2>&1 | tee "$out/xcode.txt" && has_descriptions; then
 else
     echo "Original build or usage descriptions failed. Retrying with SWIFT_VERSION=5.0 and the original Info.plist. No Swift source changes." | tee -a "$out/environment.txt"
     git -C "$root" show "$base:DokaFree/Info.plist" >DokaFree/Info.plist
-    build_app SWIFT_VERSION=5.0 2>&1 | tee "$out/retry.txt"
+    python3 - <<'PY'
+from pathlib import Path
+spec = Path("project.yml")
+text = spec.read_text()
+text = text.replace('SWIFT_VERSION: "5.9"', 'SWIFT_VERSION: "5.0"')
+text = text.replace("    info:\n      path: DokaFree/Info.plist\n", "")
+spec.write_text(text)
+PY
+    xcodegen generate --spec project.yml
+    git -C "$root" show "$base:DokaFree/Info.plist" | cmp - DokaFree/Info.plist
+    build_app 2>&1 | tee "$out/retry.txt"
     has_descriptions
 fi
 xcrun lipo -verify_arch arm64 "$app/DokaFree"
+for file in DokaFree/Sources/*.swift; do
+    git -C "$root" show "$base:$file" | cmp - "$file"
+done
+COPYFILE_DISABLE=1 zip -qry "$out/DokaFree-Original-Xcode.zip" \
+    DokaFree.xcodeproj DokaFree Tests project.yml README.md \
+    -x '*/xcuserdata/*' '*/.DS_Store'
 mkdir Payload
 ditto "$app" Payload/DokaFree.app
 COPYFILE_DISABLE=1 zip -qry "$out/DokaFree-unsigned.ipa" Payload

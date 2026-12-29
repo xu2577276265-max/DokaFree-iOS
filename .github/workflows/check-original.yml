@@ -11,7 +11,7 @@ permissions:
 jobs:
   original:
     if: github.event.repository.private == false
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 25
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -20,15 +20,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the iOS 18 SDK for the compatibility build
-        run: |
-          echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
-          echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"
       - name: Inspect the original Xcode project
         run: |
           xcodebuild -version
           command -v xcodegen || brew install xcodegen
-          xcodegen --version
           git archive 51294e5119c6cfca3fe5fe12feb03a9b1da2492e >/dev/null
       - name: Build original Swift sources and smoke test
         run: bash Scripts/check-original.sh
@@ -41,4 +36,5 @@ jobs:
             build/original/SHA256SUMS
             build/original/*.png
             build/original/*.txt
+            build/original/DokaFree-Original-Xcode.zip
           retention-days: 7
