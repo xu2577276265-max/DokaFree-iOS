@@ -47,8 +47,8 @@ struct ContentView: View {
             #if DEBUG && targetEnvironment(simulator)
             if let encoded = ProcessInfo.processInfo.environment["DOKA_UI_TEST_PHOTO"],
                let data = Data(base64Encoded: encoded), let original = UIImage(data: data) {
-                if ProcessInfo.processInfo.environment["DOKA_GUIDE_SAMPLE"] == "1" {
-                    camera.showPortraitSample(original)
+                if let sample = ProcessInfo.processInfo.environment["DOKA_GUIDE_SAMPLE"] {
+                    camera.showPortraitSample(original, framing: sample == "full" ? .full : .half)
                 } else if camera.album.isEmpty {
                     camera.processImportedImage(original)
                 }
@@ -61,9 +61,6 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _ in updateSession() }
         .onChange(of: studio?.id) { _ in updateSession() }
         .onChange(of: showSettings) { _ in updateSession() }
-        #if DEBUG && targetEnvironment(simulator)
-        .onChange(of: camera.portraitFraming) { _ in camera.analyzePortraitSample() }
-        #endif
         .onChange(of: camera.album.first?.id) { id in
             // Open imported photos directly. Keep the shutter available after shooting.
             if let id, camera.album.first?.isImported == true, studio == nil {

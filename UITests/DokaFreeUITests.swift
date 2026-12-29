@@ -43,7 +43,8 @@ final class DokaFreeUITests: XCTestCase {
         }
     }
 
-    private func launch(with image: UIImage, portraitGuide: Bool = false) throws -> XCUIApplication {
+    @MainActor
+    private func launch(with image: UIImage, portraitGuide: String? = nil) throws -> XCUIApplication {
         let app = XCUIApplication()
         // Keep launch arguments comfortably below the simulator's process limit.
         var encoded = try XCTUnwrap(image.jpegData(compressionQuality: 0.87)).base64EncodedString()
@@ -54,7 +55,7 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertLessThan(encoded.count, 125_000)
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["DOKA_UI_TEST_PHOTO"] = encoded
-        if portraitGuide { app.launchEnvironment["DOKA_GUIDE_SAMPLE"] = "1" }
+        if let portraitGuide { app.launchEnvironment["DOKA_GUIDE_SAMPLE"] = portraitGuide }
         app.launch()
         return app
     }
@@ -102,7 +103,7 @@ final class DokaFreeUITests: XCTestCase {
     func testRomyPortraitGuidance() throws {
         #if targetEnvironment(simulator)
         let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
-        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)), portraitGuide: true)
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)), portraitGuide: "half")
         let result = app.staticTexts["camera.guidance.result"]
         guard result.waitForExistence(timeout: 45) else {
             snapshot("error-portrait-guide")
@@ -132,6 +133,27 @@ final class DokaFreeUITests: XCTestCase {
         snapshot("15-portrait-full")
         #else
         throw XCTSkip("Use a camera on the real iPhone.")
+        #endif
+    }
+
+    @MainActor
+    func testFullLengthPortraitWithFeetVisible() throws {
+        #if targetEnvironment(simulator)
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "standing", withExtension: "jpg"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)), portraitGuide: "full")
+        guard app.staticTexts["camera.guidance.result"].waitForExistence(timeout: 75) else {
+            snapshot("error-standing")
+            XCTFail("Vision could not find a person in the full length portrait")
+            return
+        }
+        XCTAssertTrue(app.buttons["camera.portraitMode"].label.contains("全身"))
+        XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
+        snapshot("17-portrait-standing")
+        let cue = app.staticTexts["camera.guidance.cue"]
+        XCTAssertTrue(cue.exists)
+        XCTAssertFalse(cue.label.contains("让双脚入镜"), "Check the ankle detection on a full length sample")
+        #else
+        throw XCTSkip("Test images can only enter the simulator.")
         #endif
     }
 

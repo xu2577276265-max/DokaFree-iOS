@@ -50,6 +50,9 @@ final class CameraManager: NSObject, ObservableObject {
             UserDefaults.standard.set(portraitFraming.rawValue, forKey: "doka_portrait_framing")
             resetComposition()
             updatePreview()
+            #if DEBUG && targetEnvironment(simulator)
+            if sampleInput != nil { analyzePortraitSample() }
+            #endif
         }
     }
     @Published var showAR = true {
@@ -102,8 +105,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published private(set) var sampleFrame: UIImage?
     private var sampleInput: CIImage?
 
-    func showPortraitSample(_ original: UIImage) {
-        portraitFraming = .half
+    func showPortraitSample(_ original: UIImage, framing: PortraitFraming) {
+        sampleInput = nil
+        portraitFraming = framing
         guard let source = CIImage(image: original) else { return }
         let cropped = pipeline.cropToAspect(source, ratio: aspectRatio)
         sampleInput = cropped
@@ -112,7 +116,7 @@ final class CameraManager: NSObject, ObservableObject {
         analyzePortraitSample()
     }
 
-    func analyzePortraitSample() {
+    private func analyzePortraitSample() {
         guard let sampleInput else { return }
         analyzer.startMotionUpdates()
         analyzer.resetTracking()
