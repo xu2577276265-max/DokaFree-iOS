@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public struct FilmParams: Equatable, Sendable {
     public var exposure: Double

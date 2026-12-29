@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum PortraitFraming: String, CaseIterable, Sendable {
     case closeUp = "特写"
