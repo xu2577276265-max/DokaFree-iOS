@@ -60,6 +60,7 @@ enum PhotoSceneClassifier {
     private static let food: Set<String> = [
         "food", "dish", "meal", "cuisine", "breakfast", "lunch", "dinner", "brunch",
         "beverage", "drink", "coffee", "tea", "fruit", "vegetable", "salad", "pizza",
+        "espresso", "coffee cup", "cappuccino", "coffee mug", "latte", "hot drink",
         "dessert", "cake", "bread", "ice cream", "cookie", "pastry", "sushi", "seafood",
         "sandwich", "hamburger", "burger", "meat", "noodles", "pasta", "soup", "rice"
     ]
@@ -109,6 +110,8 @@ enum PhotoSceneClassifier {
         "hat": "帽子", "clothing": "衣物", "baby": "婴儿", "child": "儿童",
         "food": "食物", "drink": "饮品", "beverage": "饮品", "bread": "面包",
         "coffee": "咖啡", "fruit": "水果", "tea": "茶", "dish": "菜肴", "cake": "蛋糕",
+        "espresso": "浓缩咖啡", "coffee cup": "咖啡杯", "coffee mug": "咖啡杯", "mug": "马克杯",
+        "cappuccino": "卡布奇诺", "latte": "拿铁", "hot drink": "热饮", "saucer": "杯碟",
         "dessert": "甜品", "meal": "餐点", "pizza": "披萨", "salad": "沙拉", "plate": "餐盘",
         "bowl": "碗", "rice": "米饭", "noodles": "面条", "vegetable": "蔬菜", "cup": "杯子",
         "night": "夜晚", "night sky": "夜空", "moon": "月亮", "neon": "霓虹灯",

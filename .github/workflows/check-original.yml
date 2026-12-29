@@ -2,7 +2,7 @@ name: Verify original Doka Free
 
 on:
   push:
-    branches: [verify/original, verify/ios18]
+    branches: [verify/original]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   original:
     if: github.event.repository.private == false
-    runs-on: ${{ github.ref_name == 'verify/ios18' && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: macos-15-intel
     timeout-minutes: 25
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -21,7 +21,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Select the iOS 18 SDK for the compatibility build
-        if: github.ref_name == 'verify/ios18'
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"

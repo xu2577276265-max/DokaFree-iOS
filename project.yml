@@ -35,6 +35,7 @@ targets:
       - path: Tests
         excludes:
           - CompositionCoreTest.swift
+      - path: UITests/coffee.png
     dependencies:
       - target: DokaFree
     settings:

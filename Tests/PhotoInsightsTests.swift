@@ -23,6 +23,8 @@ final class PhotoInsightsTests: XCTestCase {
 
     func testSubjectAndNightCues() {
         XCTAssertEqual(scene([PhotoLabel("Ice_Cream", confidence: 0.86)]), .food)
+        XCTAssertEqual(scene([PhotoLabel("coffee_cup", confidence: 0.85)]), .food)
+        XCTAssertEqual(scene([PhotoLabel("cup", confidence: 0.95)]), .unknown)
         XCTAssertEqual(scene([PhotoLabel("beach", confidence: 0.84)]), .landscape)
         XCTAssertEqual(scene([PhotoLabel("night-sky", confidence: 0.74)]), .night)
         let skyline = [PhotoLabel("cityscape", confidence: 0.75)]
