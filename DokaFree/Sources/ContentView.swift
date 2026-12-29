@@ -47,7 +47,11 @@ struct ContentView: View {
             #if DEBUG && targetEnvironment(simulator)
             if let encoded = ProcessInfo.processInfo.environment["DOKA_UI_TEST_PHOTO"],
                let data = Data(base64Encoded: encoded), let original = UIImage(data: data) {
-                if camera.album.isEmpty { camera.processImportedImage(original) }
+                if ProcessInfo.processInfo.environment["DOKA_GUIDE_SAMPLE"] == "1" {
+                    camera.showPortraitSample(original)
+                } else if camera.album.isEmpty {
+                    camera.processImportedImage(original)
+                }
                 return
             }
             #endif
@@ -57,6 +61,9 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _ in updateSession() }
         .onChange(of: studio?.id) { _ in updateSession() }
         .onChange(of: showSettings) { _ in updateSession() }
+        #if DEBUG && targetEnvironment(simulator)
+        .onChange(of: camera.portraitFraming) { _ in camera.analyzePortraitSample() }
+        #endif
         .onChange(of: camera.album.first?.id) { id in
             // Open imported photos directly. Keep the shutter available after shooting.
             if let id, camera.album.first?.isImported == true, studio == nil {
@@ -141,14 +148,37 @@ struct ContentView: View {
         .padding(.horizontal, 14)
     }
 
+    private var hasViewfinder: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if camera.sampleFrame != nil { return true }
+        #endif
+        return camera.isReady
+    }
+
+    @ViewBuilder private var viewfinderImage: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if let image = camera.sampleFrame {
+            Image(uiImage: image)
+                .resizable()
+                .overlay(alignment: .bottomLeading) {
+                    Text("模拟器 · 静态样片")
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(6).background(.black.opacity(0.68), in: Capsule()).padding(10)
+                }
+        } else { MetalPreviewView(camera: camera) }
+        #else
+        MetalPreviewView(camera: camera)
+        #endif
+    }
+
     private var viewfinderSection: some View {
         GeometryReader { geo in
             let ratio = CGFloat(camera.aspectRatio.widthOverHeight)
             let width = min(max(0, geo.size.width - 14), max(0, geo.size.height * ratio))
             let height = width / ratio
             ZStack {
-                if camera.isReady {
-                    MetalPreviewView(camera: camera)
+                if hasViewfinder {
+                    viewfinderImage
                         .contentShape(Rectangle())
                         .gesture(SpatialTapGesture().onEnded { tap in
                             guard width > 0, height > 0 else { return }
@@ -181,8 +211,8 @@ struct ContentView: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .frame(width: camera.isReady ? width : max(0, geo.size.width - 28),
-                   height: camera.isReady ? height : max(0, geo.size.height))
+            .frame(width: hasViewfinder ? width : max(0, geo.size.width - 28),
+                   height: hasViewfinder ? height : max(0, geo.size.height))
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.08)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,17 +253,53 @@ struct ContentView: View {
         .background(Color(hex: 0x111116))
     }
 
+    private var portraitMode: some View {
+        Menu {
+            ForEach(PortraitFraming.allCases, id: \.self) { mode in
+                Button { camera.portraitFraming = mode } label: {
+                    if camera.portraitFraming == mode {
+                        Label(mode.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(mode.rawValue)
+                    }
+                }
+                .accessibilityIdentifier("portrait.\(mode.rawValue)")
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "person.crop.rectangle")
+                Text(camera.portraitFraming.rawValue)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .foregroundColor(.white).padding(.horizontal, 11).frame(height: 31)
+            .background(.black.opacity(0.64), in: Capsule())
+            .frame(minHeight: 42)
+        }
+        .accessibilityLabel("人像构图，\(camera.portraitFraming.rawValue)")
+        .accessibilityIdentifier("camera.portraitMode")
+    }
+
+    private func portraitStatus(_ state: CompositionState) -> String {
+        if state.portraitFaceCount > 1 { return "\(state.portraitFaceCount) 人合影" }
+        if state.portraitTracksEyes { return "双眼定位" }
+        return state.scene.rawValue
+    }
+
     private func viewfinderControls(height: CGFloat) -> some View {
         let state = camera.composition
+        let portrait = camera.selectedPhotographerId == "romy"
         return VStack(spacing: 0) {
-            if state.hasSubject && camera.showAR {
+            if (portrait || state.hasSubject) && camera.showAR {
                 HStack {
-                    Text("\(state.scene.rawValue) · 构图 \(state.score)")
+                    Text(state.hasSubject ? "\(portraitStatus(state)) · 构图 \(state.score)" : "人像引导")
                         .foregroundColor(state.locked ? accent : .white)
                         .padding(.horizontal, 10).frame(height: 30)
                         .background(.black.opacity(0.6), in: Capsule())
+                        .accessibilityIdentifier(state.hasSubject ? "camera.guidance.result" : "camera.guidance.searching")
                     Spacer()
-                    if state.recommendedFilterId != camera.selectedFilterId {
+                    if portrait {
+                        portraitMode
+                    } else if state.recommendedFilterId != camera.selectedFilterId {
                         let film = FilmPreset.byId(state.recommendedFilterId)
                         Button {
                             camera.selectedFilterId = film.id
@@ -248,7 +314,7 @@ struct ContentView: View {
                 .font(.system(size: 12, weight: .medium))
             }
             Spacer(minLength: 0)
-            if camera.selectedFilterId != "natural" && height > 275 {
+            if camera.selectedFilterId != "natural" && height > 305 {
                 HStack {
                     Spacer()
                     VStack(spacing: 4) {
@@ -269,12 +335,13 @@ struct ContentView: View {
             }
             if camera.showAR {
                 Text(state.cue)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundColor(state.locked ? accent : .white)
                     .padding(.horizontal, 12).frame(height: 27)
                     .background(.black.opacity(0.62), in: Capsule())
                     .padding(.bottom, 6)
+                    .accessibilityIdentifier("camera.guidance.cue")
             }
             if camera.availableZoomSteps.count > 1 {
                 HStack(spacing: 2) {
@@ -523,6 +590,17 @@ struct SettingsSheetView: View {
             Form {
                 Section("拍摄与直出") {
                     Toggle("拍完自动 AI 摄影师精修", isOn: $camera.autoRetouch)
+                    Text("Romy 会在按下快门后检查人脸明暗，适度提亮逆光或压低高光。原图直出保持原片。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Romy 人像引导") {
+                    Picker("取景方式", selection: $camera.portraitFraming) {
+                        ForEach(PortraitFraming.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    Text("选 Romy 并打开 AR 构图，按画面提示移动。圆圈变绿后按快门。拍全身时请让双脚入镜。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("取景与交互") {
                     Toggle("显示三分构图参考网格", isOn: $camera.showGrid)

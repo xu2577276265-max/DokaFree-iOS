@@ -8,9 +8,10 @@ work="$(mktemp -d "$PWD/build/core.XXXXXX")"
 swiftc -swift-version 5 DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o "$work/composition"
 "$work/composition"
 mkdir -p "$work/Sources/DokaFree" "$work/Tests/DokaFreeTests"
-cp DokaFree/Sources/Models.swift DokaFree/Analysis/PhotoInsights.swift \
+cp DokaFree/Sources/Models.swift DokaFree/Analysis/PhotoInsights.swift DokaFree/Analysis/PortraitGuide.swift \
     DokaFree/Analysis/FilmRecommendations.swift "$work/Sources/DokaFree/"
-cp Tests/PhotoInsightsTests.swift Tests/FilmRecommendationTests.swift "$work/Tests/DokaFreeTests/"
+cp Tests/PhotoInsightsTests.swift Tests/FilmRecommendationTests.swift Tests/PortraitGuideTests.swift \
+    Tests/PortraitStabilityTests.swift "$work/Tests/DokaFreeTests/"
 cat >"$work/Package.swift" <<'SWIFT'
 // swift-tools-version: 5.9
 import PackageDescription

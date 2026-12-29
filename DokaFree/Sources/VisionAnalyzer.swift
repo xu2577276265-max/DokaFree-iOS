@@ -14,6 +14,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         var photographerId: String?
         var subject: NormalizedPoint?
         var tilt: Double?
+        var faceCount = 0
     }
 
     // The source is immutable. Tracking stays on the serial queue and the
@@ -22,6 +23,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         let session: Session
         let image: CIImage
         let photographerId: String
+        let framing: PortraitFraming
         let sensorRoll: Double?
         let completion: (CompositionState) -> Void
     }
@@ -60,19 +62,31 @@ final class VisionAnalyzer: @unchecked Sendable {
         motionManager.stopDeviceMotionUpdates()
     }
 
+    func resetTracking() {
+        let request = gate.withLock { () -> VNRequest? in
+            guard session != nil else { return nil }
+            session = Session()
+            nextAnalysis = .now()
+            return activeRequest
+        }
+        request?.cancel()
+    }
+
     func analyzeIfReady(
         ciImage: CIImage,
         photographerId: String,
+        framing: PortraitFraming = .half,
         completion: @escaping (CompositionState) -> Void
     ) {
         let accepted = gate.withLock { () -> Frame? in
             let now = DispatchTime.now()
             guard let session, !busy, now >= nextAnalysis else { return nil }
             busy = true
-            nextAnalysis = now + .milliseconds(100)
+            let interval = photographerId == "romy" ? (framing == .full ? 230 : 155) : 100
+            nextAnalysis = now + .milliseconds(interval)
             // Pull only when a frame is accepted. No per-sample main-queue callbacks.
             let roll = motionManager.deviceMotion.flatMap { Self.roll(from: $0.gravity) }
-            return Frame(session: session, image: ciImage, photographerId: photographerId,
+            return Frame(session: session, image: ciImage, photographerId: photographerId, framing: framing,
                          sensorRoll: roll, completion: completion)
         }
         guard let frame = accepted else { return }
@@ -126,7 +140,9 @@ final class VisionAnalyzer: @unchecked Sendable {
             tracking.subject = nil
             return .initial
         }
-        let scale = min(1, 240 / max(extent.width, extent.height))
+        let portrait = frame.photographerId == "romy"
+        let longEdge: CGFloat = portrait ? (frame.framing == .full ? 640 : 512) : 240
+        let scale = min(1, longEdge / max(extent.width, extent.height))
         let small = frame.image
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -136,6 +152,36 @@ final class VisionAnalyzer: @unchecked Sendable {
         // A covered lens or a near-uniform wall provides no position to track.
         let faceRequest = VNDetectFaceRectanglesRequest()
         let facesOK = stats.hasDetail && perform(faceRequest, on: handler, for: frame)
+        if portrait {
+            let measurements = PortraitVision.measure(
+                faces: facesOK ? (faceRequest.results ?? []) : [], framing: frame.framing
+            ) { request in
+                stats.hasDetail && self.perform(request, on: handler, for: frame)
+            }
+            guard gate.withLock({ session === tracking }) else { return .initial }
+            // For portraits use gravity instead of arbitrary lines in the background.
+            let roll = frame.sensorRoll ?? 0
+            let tilt = tracking.tilt.map { $0 + (roll - $0) * 0.42 } ?? roll
+            tracking.tilt = tilt
+            var result = PortraitGuide.evaluate(faces: measurements.faces, body: measurements.body,
+                                                framing: frame.framing, tiltDeg: tilt)
+            if result.hasSubject {
+                let point = result.subject
+                if let previous = tracking.subject, tracking.faceCount == result.portraitFaceCount,
+                   hypot(point.x - previous.x, point.y - previous.y) < 0.07 {
+                    result.subject = NormalizedPoint(x: previous.x + (point.x - previous.x) * 0.6,
+                                                     y: previous.y + (point.y - previous.y) * 0.6)
+                }
+                tracking.subject = result.subject
+            } else {
+                tracking.subject = nil
+                if stats.hasDetail && !facesOK {
+                    result.cue = "暂时无法识别人物，正在重试…"
+                }
+            }
+            tracking.faceCount = result.portraitFaceCount
+            return result
+        }
         let face = facesOK ? faceRequest.results?.max {
             $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
         } : nil

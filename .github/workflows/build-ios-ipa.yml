@@ -53,9 +53,11 @@ jobs:
           xcodebuild -version
           bash Scripts/prepare-xcodegen.sh
       - name: Verify and archive the original camera
-        if: inputs.original || (github.event_name == 'push' && startsWith(github.ref_name, 'feature/')) || github.ref_name == 'verify/ios26'
+        if: inputs.original || (github.event_name == 'push' && (startsWith(github.ref_name, 'feature/') || github.ref_name == 'verify/ios26'))
         id: original
         continue-on-error: true
+        env:
+          DOKA_DEFER_SIMULATOR: "1"
         run: bash Scripts/check-original.sh
       - name: Collect original project, evidence and IPA
         if: steps.original.outcome == 'success' || steps.original.outcome == 'failure'
@@ -95,6 +97,14 @@ jobs:
           name: DokaFree-Xcode
           path: build/DokaFree-Xcode.zip
           retention-days: 7
+      - name: Launch original camera on the simulator
+        id: launchoriginal
+        if: always() && steps.original.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          ORIGINAL_PROJECT: ${{ steps.original.outputs.project }}
+        run: bash Scripts/test-original-simulator.sh "$ORIGINAL_PROJECT" build/verification/screens
       - name: Test offline Vision, film pipeline and UI on an iPhone simulator
         run: bash Scripts/test-simulator.sh
       - name: Collect the simulator results
@@ -108,7 +118,7 @@ jobs:
             build/verification/screens/*
           retention-days: 7
       - name: Report any upstream failure separately
-        if: always() && steps.original.outcome == 'failure'
+        if: always() && (steps.original.outcome == 'failure' || steps.launchoriginal.outcome == 'failure')
         run: |
           echo "::error::The original camera check failed. See the DokaFree-original artifact."
           exit 1

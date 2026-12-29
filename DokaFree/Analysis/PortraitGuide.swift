@@ -1,0 +1,140 @@
+import Foundation
+
+enum PortraitFraming: String, CaseIterable, Sendable {
+    case closeUp = "特写"
+    case half = "半身"
+    case full = "全身"
+}
+
+/// Top-left origin, relative to the visible camera crop. A missing landmark
+/// is never replaced with a guessed eye position.
+struct PortraitFace: Equatable, Sendable {
+    let box: CGRect
+    let eyes: NormalizedPoint?
+}
+
+struct PortraitBody: Equatable, Sendable {
+    let box: CGRect
+    let hasBothAnkles: Bool
+}
+
+enum PortraitGuide {
+    private static let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+    static func evaluate(faces: [PortraitFace], body: PortraitBody?,
+                         framing: PortraitFraming, tiltDeg: Double) -> CompositionState {
+        var state = CompositionState.initial
+        state.scene = .portrait
+        state.tiltDeg = tiltDeg.isFinite ? min(180, max(-180, tiltDeg)) : 0
+        state.levelOk = tiltDeg.isFinite && abs(tiltDeg) <= 2.5
+        state.recommendedZoom = framing == .full ? 1 : 2
+        let valid = faces.filter { usable($0.box) }
+        let largest = valid.map { Double($0.box.height) }.max() ?? 0
+        // Do not turn a bystander in the distance into part of the group.
+        let subjects = valid.filter { Double($0.box.height) >= largest * 0.40 }
+        let group = subjects.count > 1
+        let faceBox = subjects.reduce(CGRect.null) { $0.union($1.box) }
+        let pose = body.flatMap { usable($0.box) ? $0 : nil }
+        state.portraitFaceCount = subjects.count
+        let full = framing == .full
+        guard !subjects.isEmpty || (full && pose != nil) else {
+            state.target = NormalizedPoint(x: 0.5, y: full ? 0.5 : 0.30)
+            state.cue = full ? "请让人物从头到脚入镜" : "请让人脸进入画面"
+            return state
+        }
+
+        state.hasSubject = true
+        let bounds = full ? faceBox.union(pose?.box ?? .null) : faceBox
+        let visible = frame.contains(bounds) ? bounds : bounds.intersection(frame)
+        state.portraitBox = visible
+        let center = NormalizedPoint(x: Double(visible.midX), y: Double(visible.midY))
+        var point = center
+        if !full, !group, let eyes = subjects.first?.eyes, eyes.x.isFinite, eyes.y.isFinite,
+           eyes.x >= Double(visible.minX), eyes.x <= Double(visible.maxX),
+           eyes.y >= Double(visible.minY), eyes.y <= Double(visible.maxY) {
+            state.portraitTracksEyes = true
+            point = eyes
+        }
+        state.subject = point
+
+        // Reserve room above the detected face for the crown. A pose without
+        // a face usually starts at a facial joint, so it needs extra headroom.
+        let crown = subjects.map { Double($0.box.minY - $0.box.height * 0.22) }.min()
+            ?? Double(bounds.minY - bounds.height * 0.09)
+        let footLimit = 0.92
+        let topLimit = 0.035
+        let upper = point.y - crown + topLimit
+        let lower = point.y + (full ? footLimit : 0.95) - Double(bounds.maxY)
+        let idealY: Double
+        if full {
+            idealY = pose == nil ? 0.16 : 0.50
+        } else if group {
+            idealY = 0.33
+        } else {
+            idealY = (framing == .closeUp ? 0.35 : 0.28)
+                + (state.portraitTracksEyes ? 0 : largest * 0.10)
+        }
+        let targetY = upper <= lower ? min(lower, max(upper, idealY)) : idealY
+        let targetX = group ? 0.50 : horizontalTarget(for: point.x, width: Double(bounds.width))
+        state.target = NormalizedPoint(x: targetX, y: min(0.94, max(0.06, targetY)))
+
+        let dx = targetX - point.x
+        let dy = state.target.y - point.y
+        let distance = hypot(dx, dy)
+        let edge = min(Double(bounds.minX), 1 - Double(bounds.maxX))
+        let height = Double(bounds.height)
+        let tooClose = full ? height > 0.85 : largest > (framing == .closeUp ? 0.56 : 0.35)
+        let tooFar = full ? height < 0.57 : largest < (group ? 0.11 : framing == .closeUp ? 0.32 : 0.16)
+        let name = group ? "合影" : state.portraitTracksEyes ? "双眼" : full ? "人物" : "人脸"
+
+        // Show just the most important correction. All directions refer to
+        // motion in the preview, including when the front camera is mirrored.
+        if full && pose?.hasBothAnkles != true {
+            state.cue = "拉远画面，让双脚入镜"
+        } else if tooClose || upper > lower || bounds.width > 0.91 {
+            state.cue = "拉远一点，给人物留空间"
+        } else if full && Double(bounds.maxY) > footLimit {
+            state.cue = "人物上移，给脚下留白"
+        } else if crown < topLimit {
+            state.cue = "人物下移，给头顶留白"
+        } else if edge < 0.045 {
+            state.cue = "靠边了，让人物往画面中间移"
+        } else if tooFar {
+            state.cue = group ? "拉近一点，突出合影" : "拉近一点，突出人物"
+        } else if !state.levelOk {
+            state.cue = "调平手机，对齐水平线"
+        } else if distance > 0.055 {
+            let direction = abs(dx) >= abs(dy) ? (dx > 0 ? "右" : "左") : (dy > 0 ? "下" : "上")
+            state.cue = "\(name)向\(direction)对齐圆圈"
+        } else if full && group {
+            // A single skeletal observation cannot certify everyone's feet.
+            state.cue = "请确认每个人的双脚都已入镜"
+        } else {
+            state.locked = true
+            state.cue = "构图就绪，按下快门"
+        }
+
+        let levelPenalty = min(22, max(0, abs(state.tiltDeg) - 1) * 2)
+        let scalePenalty = tooClose || tooFar ? 18.0 : 0.0
+        let score = 100 - min(64, distance * 180) - levelPenalty - scalePenalty
+        state.score = max(1, min(state.locked ? 100 : 83, Int(score.rounded())))
+        if group || tooClose || edge < 0.045 { state.recommendedZoom = 1 }
+        return state
+    }
+
+    private static func usable(_ rect: CGRect) -> Bool {
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width.isFinite,
+              rect.size.height.isFinite, rect.size.width > 0, rect.size.height > 0,
+              rect.width <= 1.2, rect.height <= 1.2 else { return false }
+        let visible = rect.intersection(frame)
+        return !visible.isNull && visible.width >= 0.015 && visible.height >= 0.025
+    }
+
+    private static func horizontalTarget(for x: Double, width: Double) -> Double {
+        // Blend the centre and thirds rather than jumping a sixth of the
+        // frame when a face crosses the boundary. Wide faces stay centred.
+        let weight = min(1, max(0, (abs(x - 0.5) - 0.065) / 0.05))
+        let offset = min(1.0 / 6, max(0, (0.88 - width) * 0.5))
+        return 0.5 + (x < 0.5 ? -1 : 1) * offset * weight
+    }
+}

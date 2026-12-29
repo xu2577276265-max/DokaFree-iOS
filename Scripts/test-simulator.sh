@@ -29,7 +29,8 @@ fi
 if [[ $status -eq 0 ]]; then
     for image in 01-analysis 02-recommended-film 03-ocr 04-film-menu \
         05-film-prints 06-photographers 07-composition 08-camera-controls \
-        09-portrait 10-landscape 11-night; do
+        09-portrait 10-landscape 11-night 12-portrait-guide 13-portrait-framing \
+        14-portrait-close 15-portrait-full 16-portrait-print; do
         if [[ ! -s "$out/screens/$image.png" ]]; then
             echo "::error::Missing screenshot $image"
             status=1

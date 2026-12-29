@@ -1,0 +1,141 @@
+import Foundation
+import XCTest
+@testable import DokaFree
+
+final class PortraitGuideTests: XCTestCase {
+    private func face(_ x: Double = 0.50, _ y: Double = 0.28, height: Double = 0.24) -> PortraitFace {
+        let width = height * 0.85
+        let box = CGRect(x: CGFloat(x - width / 2), y: CGFloat(y - height * 0.4),
+                         width: CGFloat(width), height: CGFloat(height))
+        return PortraitFace(box: box, eyes: NormalizedPoint(x: x, y: y))
+    }
+
+    private func guide(_ faces: [PortraitFace], _ mode: PortraitFraming = .half,
+                       body: PortraitBody? = nil, tilt: Double = 0) -> CompositionState {
+        PortraitGuide.evaluate(faces: faces, body: body, framing: mode, tiltDeg: tilt)
+    }
+
+    func testNoEvidenceCannotLock() {
+        let invalid = [
+            PortraitFace(box: .null, eyes: nil),
+            PortraitFace(box: CGRect(x: CGFloat.nan, y: 0, width: 0.2, height: 0.2), eyes: nil),
+            PortraitFace(box: CGRect(x: 0.40, y: 0.20, width: 0.01, height: 0.01), eyes: nil),
+            PortraitFace(box: CGRect(x: -2, y: 0.20, width: 0.20, height: 0.20), eyes: nil)
+        ]
+        for mode in PortraitFraming.allCases {
+            for faces in [[PortraitFace](), invalid] {
+                let state = guide(faces, mode)
+                XCTAssertFalse(state.hasSubject)
+                XCTAssertFalse(state.locked)
+                XCTAssertFalse(state.portraitTracksEyes)
+                XCTAssertEqual(state.portraitFaceCount, 0)
+                XCTAssertNil(state.portraitBox)
+                XCTAssertEqual(state.score, 0)
+            }
+        }
+        let pose = PortraitBody(box: CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.8), hasBothAnkles: true)
+        XCTAssertFalse(guide([], .closeUp, body: pose).hasSubject)
+        XCTAssertFalse(guide([], .half, body: pose).hasSubject)
+    }
+
+    func testSinglePortraitUsesRealEyesAndOffersTheRomyPreset() {
+        let subject = face()
+        let state = guide([subject])
+        XCTAssertEqual(state.scene, .portrait)
+        XCTAssertEqual(state.portraitFaceCount, 1)
+        XCTAssertTrue(state.portraitTracksEyes)
+        XCTAssertEqual(state.subject, subject.eyes)
+        XCTAssertEqual(state.portraitBox, subject.box)
+        XCTAssertTrue(state.locked)
+        XCTAssertEqual(state.score, 100)
+        XCTAssertEqual(state.recommendedFilterId, AIPhotographer.byId("romy").defaultFilterId)
+    }
+
+    func testMissingOrInvalidEyesUseVisibleFaceCenter() {
+        let box = face().box
+        let badEyes: [NormalizedPoint?] = [nil, NormalizedPoint(x: .nan, y: 0.3),
+                                           NormalizedPoint(x: 0.8, y: 0.3)]
+        for eyes in badEyes {
+            let state = guide([PortraitFace(box: box, eyes: eyes)])
+            XCTAssertTrue(state.hasSubject)
+            XCTAssertFalse(state.portraitTracksEyes)
+            XCTAssertEqual(state.subject.x, Double(box.midX), accuracy: 0.0001)
+            XCTAssertEqual(state.subject.y, Double(box.midY), accuracy: 0.0001)
+            XCTAssertFalse(state.cue.contains("双眼"))
+        }
+    }
+
+    func testFramingChoicesChangeDistanceGuidance() {
+        let close = face(0.5, 0.35, height: 0.44)
+        XCTAssertTrue(guide([close], .closeUp).locked)
+        XCTAssertTrue(guide([close], .half).cue.contains("拉远"))
+        XCTAssertTrue(guide([face()], .closeUp).cue.contains("拉近"))
+        XCTAssertTrue(guide([face(height: 0.10)], .half).cue.contains("拉近"))
+        XCTAssertFalse(guide([face()], .full).locked)
+    }
+
+    func testHeadroomEdgeAndTiltOverrideAnOtherwiseGoodComposition() {
+        let high = guide([face(0.5, 0.13)])
+        XCTAssertFalse(high.locked)
+        XCTAssertTrue(high.cue.contains("头顶"))
+        let edge = guide([face(0.08)])
+        XCTAssertFalse(edge.locked)
+        XCTAssertTrue(edge.cue.contains("靠边"))
+        for angle in [3.0, -3.0, Double.nan, Double.infinity] {
+            let state = guide([face()], tilt: angle)
+            XCTAssertFalse(state.locked)
+            XCTAssertFalse(state.levelOk)
+            XCTAssertTrue(state.tiltDeg.isFinite)
+            XCTAssertLessThan(state.score, 84)
+        }
+    }
+
+    func testThirdsAndPreviewDirectionsAreSymmetric() {
+        XCTAssertTrue(guide([face(1.0 / 3)]).locked)
+        XCTAssertTrue(guide([face(2.0 / 3)]).locked)
+        let left = guide([face(0.22)])
+        let right = guide([face(0.78)])
+        XCTAssertTrue(left.cue.contains("右"))
+        XCTAssertTrue(right.cue.contains("左"))
+        XCTAssertEqual(left.target.x, 1 - right.target.x, accuracy: 0.0001)
+        XCTAssertEqual(left.score, right.score)
+        let a = guide([face(0.419)])
+        let b = guide([face(0.421)])
+        XCTAssertLessThan(abs(a.target.x - b.target.x), 0.01)
+    }
+
+    func testGroupTracksAllForegroundFacesAndIgnoresSmallPassersby() {
+        let a = face(0.28, 0.31, height: 0.20)
+        let b = face(0.72, 0.31, height: 0.20)
+        let background = face(0.95, 0.35, height: 0.06)
+        let group = guide([background, a, b])
+        XCTAssertEqual(group.portraitFaceCount, 2)
+        XCTAssertEqual(group.portraitBox, a.box.union(b.box))
+        XCTAssertFalse(group.portraitTracksEyes)
+        XCTAssertTrue(group.locked)
+        XCTAssertEqual(group.target.x, 0.50)
+        XCTAssertEqual(group, guide([b, a]))
+        XCTAssertFalse(guide([a, face(0.93, 0.31, height: 0.20)]).locked)
+    }
+
+    func testFullLengthRequiresFeetAndFloorSpace() {
+        let good = CGRect(x: 0.36, y: 0.15, width: 0.28, height: 0.73)
+        let incomplete = PortraitBody(box: good, hasBothAnkles: false)
+        let missing = guide([], .full, body: incomplete)
+        XCTAssertTrue(missing.hasSubject)
+        XCTAssertFalse(missing.locked)
+        XCTAssertTrue(missing.cue.contains("双脚"))
+        let low = PortraitBody(box: good.offsetBy(dx: 0, dy: 0.065), hasBothAnkles: true)
+        let cropped = guide([], .full, body: low)
+        XCTAssertFalse(cropped.locked)
+        XCTAssertTrue(cropped.cue.contains("脚下"))
+        let complete = PortraitBody(box: good, hasBothAnkles: true)
+        let person = guide([face(0.50, 0.17, height: 0.10)], .full, body: complete)
+        XCTAssertTrue(person.locked)
+        XCTAssertFalse(person.portraitTracksEyes)
+        let group = guide([face(0.36, 0.17, height: 0.10), face(0.64, 0.17, height: 0.10)],
+                          .full, body: complete)
+        XCTAssertFalse(group.locked)
+        XCTAssertTrue(group.cue.contains("每个人"))
+    }
+}

@@ -1,0 +1,123 @@
+import Foundation
+import Vision
+
+/// Measurements refer to the already cropped, oriented viewfinder image.
+/// Vision's image coordinates start at bottom left; the overlay starts at top left.
+enum PortraitVision {
+    private static let imageBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private typealias Joint = VNHumanBodyPoseObservation.JointName
+
+    static func measure(
+        faces: [VNFaceObservation],
+        framing: PortraitFraming,
+        perform: (VNRequest) -> Bool
+    ) -> (faces: [PortraitFace], body: PortraitBody?) {
+        let visible = faces.compactMap { face -> (observation: VNFaceObservation, box: CGRect)? in
+            let rect = face.boundingBox
+            guard face.confidence >= 0.45, rect.width > 0, rect.height > 0,
+                  rect.midX.isFinite, rect.midY.isFinite else { return nil }
+            let box = CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
+                .intersection(imageBounds)
+            guard box.width >= 0.015, box.height >= 0.025 else { return nil }
+            return (face, box)
+        }.sorted { a, b in
+            let lhs = a.box.width * a.box.height
+            let rhs = b.box.width * b.box.height
+            if lhs == rhs { return abs(a.box.midX - 0.5) < abs(b.box.midX - 0.5) }
+            return lhs > rhs
+        }
+
+        var measured = visible.map { PortraitFace(box: $0.box, eyes: nil) }
+        if framing == .full {
+            let pose = VNDetectHumanBodyPoseRequest()
+            guard perform(pose) else { return (measured, nil) }
+            let candidates = (pose.results ?? []).compactMap {
+                bodyCandidate($0, primary: visible.first?.box)
+            }
+            return (measured, candidates.max { $0.rank < $1.rank }?.body)
+        }
+
+        // Run at most one landmark request on a pre-detected face. When eyes
+        // are unavailable the guide can explicitly fall back to the face box.
+        // PortraitGuide frames the entire group when another face is at least
+        // 40% as tall as the nearest person. It uses no single eye in that case.
+        guard let primary = visible.first, primary.box.height >= 0.075,
+              !visible.dropFirst().contains(where: { $0.box.height >= primary.box.height * 0.40 })
+        else { return (measured, nil) }
+        let landmarks = VNDetectFaceLandmarksRequest()
+        landmarks.inputFaceObservations = [primary.observation]
+        if perform(landmarks), let face = landmarks.results?.first,
+           let eyes = eyeMidpoint(face), primary.box.contains(eyes) {
+            measured[0] = PortraitFace(box: primary.box,
+                                       eyes: NormalizedPoint(x: Double(eyes.x), y: Double(eyes.y)))
+        }
+        return (measured, nil)
+    }
+
+    private static func eyeMidpoint(_ face: VNFaceObservation) -> CGPoint? {
+        guard let landmarks = face.landmarks, let left = landmarks.leftEye,
+              let right = landmarks.rightEye,
+              let a = center(of: left.normalizedPoints),
+              let b = center(of: right.normalizedPoints) else { return nil }
+        // A profile may give two nearly overlapping eye regions.
+        let separation = hypot(a.x - b.x, a.y - b.y)
+        guard separation > 0.12, separation < 0.85 else { return nil }
+        let box = face.boundingBox
+        return CGPoint(x: box.minX + (a.x + b.x) * 0.5 * box.width,
+                       y: 1 - (box.minY + (a.y + b.y) * 0.5 * box.height))
+    }
+
+    private static func center(of points: [CGPoint]) -> CGPoint? {
+        guard !points.isEmpty else { return nil }
+        var sum = CGPoint.zero
+        for p in points {
+            guard p.x.isFinite, p.y.isFinite else { return nil }
+            sum.x += p.x
+            sum.y += p.y
+        }
+        return CGPoint(x: sum.x / CGFloat(points.count), y: sum.y / CGFloat(points.count))
+    }
+
+    /// Each candidate is built from just one observation. Never borrow a
+    /// missing ankle from a second person or combine their bounding boxes.
+    private static func bodyCandidate(
+        _ pose: VNHumanBodyPoseObservation, primary: CGRect?
+    ) -> (body: PortraitBody, rank: CGFloat)? {
+        guard let points = try? pose.recognizedPoints(.all) else { return nil }
+        var joints: [Joint: CGPoint] = [:]
+        for (name, point) in points {
+            let threshold: Float = name == .leftAnkle || name == .rightAnkle ? 0.4 : 0.3
+            let xy = point.location
+            guard point.confidence >= threshold, (0...1).contains(xy.x), (0...1).contains(xy.y) else { continue }
+            joints[name] = CGPoint(x: xy.x, y: 1 - xy.y)
+        }
+        let torso: [Joint] = [.neck, .leftShoulder, .rightShoulder, .root, .leftHip, .rightHip]
+        guard joints.count >= 4, torso.compactMap({ joints[$0] }).count >= 2 else { return nil }
+        let head: [Joint] = [.nose, .leftEye, .rightEye, .leftEar, .rightEar]
+        guard let anchor = center(of: head.compactMap { joints[$0] }) else { return nil }
+
+        var minX = anchor.x, maxX = anchor.x, minY = anchor.y, maxY = anchor.y
+        for point in joints.values {
+            minX = min(minX, point.x)
+            maxX = max(maxX, point.x)
+            minY = min(minY, point.y)
+            maxY = max(maxY, point.y)
+        }
+        let box = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        guard box.height >= 0.09, box.width > 0 else { return nil }
+        let rank: CGFloat
+        if let primary {
+            // Prefer the head closest to the detected face even if a bystander
+            // occupies more of the frame or has more visible joints.
+            let dx = (anchor.x - primary.midX) / primary.width
+            let dy = (anchor.y - primary.midY) / primary.height
+            let distance = hypot(dx, dy)
+            guard distance <= 0.8 else { return nil }
+            rank = 1 - distance
+        } else {
+            rank = box.height - 0.35 * abs(box.midX - 0.5)
+        }
+        let hasBothAnkles = joints[.leftAnkle] != nil && joints[.rightAnkle] != nil
+        return (PortraitBody(box: box, hasBothAnkles: hasBothAnkles), rank)
+    }
+}

@@ -45,7 +45,24 @@ final class CameraManager: NSObject, ObservableObject {
     }
     @Published var zoomDisplayFactor = 1.0
     @Published var exposureEV = 0.0 { didSet { updatePreview() } }
-    @Published var showAR = true
+    @Published var portraitFraming: PortraitFraming = .half {
+        didSet {
+            UserDefaults.standard.set(portraitFraming.rawValue, forKey: "doka_portrait_framing")
+            resetComposition()
+            updatePreview()
+        }
+    }
+    @Published var showAR = true {
+        didSet {
+            resetComposition()
+            updatePreview()
+            if isReady && showAR {
+                analyzer.startMotionUpdates()
+            } else {
+                analyzer.stopMotionUpdates()
+            }
+        }
+    }
     @Published var showGrid = true
     @Published var autoRetouch = true
     @Published var enableHaptics = true
@@ -73,9 +90,38 @@ final class CameraManager: NSObject, ObservableObject {
     private var requestingAccess = false
     private var generation = 0
     private var wasLocked = false
+    private var lastHaptic = -Double.infinity
+    private var stability = PortraitStability()
     private let lockHaptic = UIImpactFeedbackGenerator(style: .light)
     private let shutterHaptic = UIImpactFeedbackGenerator(style: .medium)
     private var toastID = UUID()
+
+    #if DEBUG && targetEnvironment(simulator)
+    // The simulator cannot supply a camera sample. Use the same Vision
+    // analyzer on one known test image, without enabling the shutter.
+    @Published private(set) var sampleFrame: UIImage?
+    private var sampleInput: CIImage?
+
+    func showPortraitSample(_ original: UIImage) {
+        portraitFraming = .half
+        guard let source = CIImage(image: original) else { return }
+        let cropped = pipeline.cropToAspect(source, ratio: aspectRatio)
+        sampleInput = cropped
+        let params = FilmPreset.byId(selectedFilterId).params
+        sampleFrame = pipeline.renderUIImage(pipeline.apply(to: cropped, params: params, includeGrain: false))
+        analyzePortraitSample()
+    }
+
+    func analyzePortraitSample() {
+        guard let sampleInput else { return }
+        analyzer.startMotionUpdates()
+        analyzer.resetTracking()
+        analyzer.analyzeIfReady(ciImage: sampleInput, photographerId: "romy", framing: portraitFraming) {
+            [weak self] observation in
+            self?.composition = observation
+        }
+    }
+    #endif
 
     // Snapshot at shutter time, before the capture delegate or the render queue runs.
     private struct Recipe {
@@ -95,6 +141,8 @@ final class CameraManager: NSObject, ObservableObject {
         let filterId: String
         let photographerId: String
         let exposureEV: Double
+        let showAR: Bool
+        let framing: PortraitFraming
     }
 
     // Shared with the video output and MTKView. Never render under this lock.
@@ -111,7 +159,8 @@ final class CameraManager: NSObject, ObservableObject {
     private func updatePreview() {
         let options = isReady ? Preview(generation: generation, ratio: aspectRatio,
                                         filterId: selectedFilterId, photographerId: selectedPhotographerId,
-                                        exposureEV: exposureEV) : nil
+                                        exposureEV: exposureEV, showAR: showAR,
+                                        framing: portraitFraming) : nil
         frameLock.lock()
         preview = options
         if options == nil { frame = nil }
@@ -120,12 +169,16 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func resetComposition() {
         wasLocked = false
+        stability = PortraitStability()
+        if isReady { analyzer.resetTracking() }
         composition = .initial
     }
 
     override init() {
         super.init()
         let d = UserDefaults.standard
+        if let saved = d.string(forKey: "doka_portrait_framing"),
+           let framing = PortraitFraming(rawValue: saved) { portraitFraming = framing }
         autoRetouch = d.object(forKey: "doka_auto_retouch") as? Bool ?? true
         showGrid = d.object(forKey: "doka_grid") as? Bool ?? true
         enableHaptics = d.object(forKey: "doka_haptics") as? Bool ?? true
@@ -258,7 +311,7 @@ final class CameraManager: NSObject, ObservableObject {
                 self.zoomDisplayFactor = actual
                 self.isReady = true
                 self.updatePreview()
-                self.analyzer.startMotionUpdates()
+                if self.showAR { self.analyzer.startMotionUpdates() }
                 if !changed && switchLens { self.showToast("无法切换镜头，已保留当前镜头") }
             }
         }
@@ -454,7 +507,8 @@ final class CameraManager: NSObject, ObservableObject {
                       let final = self.pipeline.grade(source, filterId: recipe.filterId,
                                                       photographerId: recipe.photographerId,
                                                       exposureEV: recipe.exposureEV,
-                                                      autoRetouch: recipe.autoRetouch) else {
+                                                      autoRetouch: recipe.autoRetouch,
+                                                      portraitMetering: recipe.ratio != nil && recipe.photographerId == "romy") else {
                     self.failProcessing("无法处理照片，请重试")
                     return
                 }
@@ -483,7 +537,8 @@ final class CameraManager: NSObject, ObservableObject {
             let result = autoreleasepool {
                 self.pipeline.grade(photo.originalImage, filterId: newFilterId,
                                     photographerId: photo.photographerId, exposureEV: photo.exposureEV,
-                                    autoRetouch: photo.autoRetouch)
+                                    autoRetouch: photo.autoRetouch,
+                                    portraitMetering: !photo.isImported && photo.photographerId == "romy")
             }
             DispatchQueue.main.async {
                 defer { self.isProcessing = false }
@@ -578,13 +633,19 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             sourceAspect = raw.extent.width / raw.extent.height
         }
         frameLock.unlock()
-        guard current else { return }
+        guard current, options.showAR else { return }
 
-        analyzer.analyzeIfReady(ciImage: cropped, photographerId: options.photographerId) { [weak self] state in
-            guard let self, self.isReady, self.generation == options.generation,
+        analyzer.analyzeIfReady(ciImage: cropped, photographerId: options.photographerId,
+                                framing: options.framing) { [weak self] observation in
+            guard let self, self.isReady, self.showAR, self.generation == options.generation,
+                  self.portraitFraming == options.framing,
                   self.selectedPhotographerId == options.photographerId, self.aspectRatio == options.ratio else { return }
-            if state.locked && !self.wasLocked && self.showAR && self.enableHaptics {
+            let now = ProcessInfo.processInfo.systemUptime
+            let state = options.photographerId == "romy"
+                ? self.stability.update(observation, at: now) : observation
+            if state.locked && !self.wasLocked && self.enableHaptics && now - self.lastHaptic > 1 {
                 self.lockHaptic.impactOccurred()
+                self.lastHaptic = now
             }
             self.wasLocked = state.locked
             self.composition = state

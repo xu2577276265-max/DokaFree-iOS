@@ -249,6 +249,9 @@ public struct CompositionState: Equatable, Sendable {
     public var recommendedZoom: Double
     public var recommendedFilterId: String
     public var hasSubject: Bool = true
+    public var portraitFaceCount: Int = 0
+    public var portraitTracksEyes: Bool = false
+    public var portraitBox: CGRect? = nil
 
     public static let initial = CompositionState(
         scene: .still,
@@ -263,6 +266,36 @@ public struct CompositionState: Equatable, Sendable {
         recommendedFilterId: "doka_portrait",
         hasSubject: false
     )
+}
+
+/// A single aligned frame is not enough to tell a person to press the shutter.
+struct PortraitStability {
+    private var start: TimeInterval?
+    private var previous: TimeInterval?
+    private var anchor: NormalizedPoint?
+    private var count = 0
+    private var frames = 0
+
+    mutating func update(_ observation: CompositionState, at now: TimeInterval) -> CompositionState {
+        guard observation.hasSubject, observation.locked else {
+            self = PortraitStability()
+            return observation
+        }
+        let gap = now - (previous ?? now)
+        let moved = anchor.map { hypot($0.x - observation.subject.x, $0.y - observation.subject.y) > 0.045 } ?? true
+        if gap > 0.8 || gap < 0 || moved || count != observation.portraitFaceCount {
+            start = now
+            anchor = observation.subject
+            count = observation.portraitFaceCount
+            frames = 0
+        }
+        previous = now
+        frames += 1
+        var stable = observation
+        stable.locked = frames >= 3 && now - (start ?? now) >= 0.28
+        stable.cue = stable.locked ? "已对齐 · 按下快门" : "保持这个位置…"
+        return stable
+    }
 }
 
 public enum CompositionSolver {

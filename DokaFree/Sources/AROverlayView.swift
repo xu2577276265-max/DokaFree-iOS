@@ -35,6 +35,36 @@ struct AROverlayView: View {
                 let emerald = Color(red: 0.204, green: 0.827, blue: 0.600)
                 let amber = Color(red: 0.984, green: 0.749, blue: 0.141)
 
+                if state.hasSubject, let box = state.portraitBox {
+                    // Short corner marks leave facial details and clothing unobscured.
+                    let rect = CGRect(x: box.minX * w, y: box.minY * h, width: box.width * w, height: box.height * h)
+                        .insetBy(dx: -5, dy: -5)
+                        .intersection(CGRect(x: 4, y: 4, width: max(0, w - 8), height: max(0, h - 8)))
+                    if !rect.isEmpty {
+                        let length = min(14, min(rect.width, rect.height) * 0.22)
+                        var corners = Path()
+                        for dx: CGFloat in [-1, 1] {
+                            for dy: CGFloat in [-1, 1] {
+                                let x = dx > 0 ? rect.minX : rect.maxX
+                                let y = dy > 0 ? rect.minY : rect.maxY
+                                corners.move(to: CGPoint(x: x + dx * length, y: y))
+                                corners.addLine(to: CGPoint(x: x, y: y))
+                                corners.addLine(to: CGPoint(x: x, y: y + dy * length))
+                            }
+                        }
+                        ctx.stroke(corners, with: .color(state.locked ? emerald : .white.opacity(0.78)),
+                                   style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    }
+                    if state.portraitTracksEyes && !state.locked {
+                        var eyeLine = Path()
+                        for side: CGFloat in [-1, 1] {
+                            eyeLine.move(to: CGPoint(x: tx + 29 * side, y: ty))
+                            eyeLine.addLine(to: CGPoint(x: tx + 52 * side, y: ty))
+                        }
+                        ctx.stroke(eyeLine, with: .color(.white.opacity(0.8)), lineWidth: 1.3)
+                    }
+                }
+
                 // 2. Center Horizon Level Indicator
                 let cx = w * 0.5
                 let cy = h * 0.5
@@ -49,6 +79,7 @@ struct AROverlayView: View {
 
                 var levelCtx = ctx
                 levelCtx.translateBy(x: cx, y: cy)
+                if state.portraitBox != nil && state.levelOk { levelCtx.opacity = 0.26 }
                 levelCtx.rotate(by: .degrees(state.tiltDeg))
                 var bar = Path()
                 bar.move(to: CGPoint(x: -halfLen, y: 0))

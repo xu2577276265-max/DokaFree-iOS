@@ -43,7 +43,7 @@ final class DokaFreeUITests: XCTestCase {
         }
     }
 
-    private func launch(with image: UIImage) throws -> XCUIApplication {
+    private func launch(with image: UIImage, portraitGuide: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         // Keep launch arguments comfortably below the simulator's process limit.
         var encoded = try XCTUnwrap(image.jpegData(compressionQuality: 0.87)).base64EncodedString()
@@ -54,6 +54,7 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertLessThan(encoded.count, 125_000)
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["DOKA_UI_TEST_PHOTO"] = encoded
+        if portraitGuide { app.launchEnvironment["DOKA_GUIDE_SAMPLE"] = "1" }
         app.launch()
         return app
     }
@@ -95,6 +96,43 @@ final class DokaFreeUITests: XCTestCase {
     func testNightSkyline() throws {
         try checkScene("night", ext: "jpg", screenshot: "11-night", scene: "夜景",
                        expectedFilms: ["cinestill_800t", "ilford_hp5"])
+    }
+
+    @MainActor
+    func testRomyPortraitGuidance() throws {
+        #if targetEnvironment(simulator)
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)), portraitGuide: true)
+        let result = app.staticTexts["camera.guidance.result"]
+        guard result.waitForExistence(timeout: 45) else {
+            snapshot("error-portrait-guide")
+            XCTFail("The real portrait was not located. \(app.debugDescription)")
+            return
+        }
+        let button = app.buttons["camera.portraitMode"]
+        XCTAssertTrue(button.label.contains("半身"))
+        XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
+        snapshot("12-portrait-guide")
+        button.tap()
+        let close = app.buttons["特写"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        snapshot("13-portrait-framing")
+        close.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 30))
+        XCTAssertTrue(button.label.contains("特写"))
+        snapshot("14-portrait-close")
+        button.tap()
+        let full = app.buttons["全身"]
+        XCTAssertTrue(full.waitForExistence(timeout: 8))
+        full.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 40))
+        XCTAssertTrue(button.label.contains("全身"))
+        let cue = app.staticTexts["camera.guidance.cue"]
+        XCTAssertTrue(cue.label.contains("脚"), "Avoid a false lock on a cropped upper-body portrait")
+        snapshot("15-portrait-full")
+        #else
+        throw XCTSkip("Use a camera on the real iPhone.")
+        #endif
     }
 
     @MainActor
