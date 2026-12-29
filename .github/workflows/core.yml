@@ -1,0 +1,22 @@
+name: Test composition and offline rules
+on:
+  push:
+    branches: [verify/core]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  swift:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Swift syntax, composition, scene rules and preset IDs
+        run: |
+          swift --version
+          swiftc -frontend -parse DokaFree/Sources/*.swift DokaFree/Analysis/*.swift
+          swiftc -frontend -parse Tests/*Tests.swift UITests/*.swift
+          bash Scripts/test-core.sh
