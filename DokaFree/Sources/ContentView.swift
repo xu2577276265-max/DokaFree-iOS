@@ -347,55 +347,62 @@ struct ContentView: View {
             }
 
             // Classic Film Filter Strip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(FilmPreset.all) { f in
-                        let active = f.id == camera.selectedFilterId
-                        let aiPick = camera.showAR && camera.composition.hasSubject && f.id == camera.composition.recommendedFilterId
-                        Button {
-                            camera.selectedFilterId = f.id
-                        } label: {
-                            VStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(hex: f.swatchHex.0), Color(hex: f.swatchHex.1)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(FilmPreset.all) { f in
+                            let active = f.id == camera.selectedFilterId
+                            let aiPick = camera.showAR && camera.composition.hasSubject && f.id == camera.composition.recommendedFilterId
+                            Button {
+                                camera.selectedFilterId = f.id
+                            } label: {
+                                VStack(spacing: 4) {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [Color(hex: f.swatchHex.0), Color(hex: f.swatchHex.1)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
                                         )
-                                    )
-                                    .frame(width: 28, height: 16)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.2), lineWidth: 0.7)
-                                    )
-                                Text(f.name)
-                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
-                                    .foregroundColor(active ? .white : .gray)
-                            }
-                            .frame(minWidth: 64)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 7)
-                            .background(active ? Color(hex: 0x1E1E26) : Color(hex: 0x141418))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .stroke(active ? Color.white.opacity(0.72) : Color.clear, lineWidth: 1)
-                            )
-                            .overlay(alignment: .topTrailing) {
-                                if aiPick {
-                                    Text("AI")
-                                        .font(.system(size: 8, weight: .bold))
-                                        .foregroundColor(accent)
-                                        .padding(.top, 3)
-                                        .padding(.trailing, 5)
+                                        .frame(width: 28, height: 16)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.2), lineWidth: 0.7)
+                                        )
+                                    Text(f.name)
+                                        .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                        .foregroundColor(active ? .white : .gray)
                                 }
+                                .frame(minWidth: 64)
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 7)
+                                .background(active ? Color(hex: 0x1E1E26) : Color(hex: 0x141418))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(active ? Color.white.opacity(0.72) : Color.clear, lineWidth: 1)
+                                )
+                                .overlay(alignment: .topTrailing) {
+                                    if aiPick {
+                                        Text("AI")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundColor(accent)
+                                            .padding(.top, 3)
+                                            .padding(.trailing, 5)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .accessibilityIdentifier("camera.film.\(f.id)")
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
-                        .accessibilityIdentifier("camera.film.\(f.id)")
-                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                    .padding(.horizontal, 14)
+                }
+                .onChange(of: camera.selectedFilterId) { id in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(id, anchor: .center)
                     }
                 }
-                .padding(.horizontal, 14)
             }
 
             // Shutter Row

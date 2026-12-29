@@ -148,6 +148,13 @@ final class CameraManager: NSObject, ObservableObject {
 
     func start() {
         wantsRunning = true
+        #if targetEnvironment(simulator)
+        if AVCaptureDevice.default(for: .video) == nil {
+            stopSession()
+            cameraError = "模拟器没有实体镜头，可导入照片"
+            return
+        }
+        #endif
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         isAuthorized = status == .authorized
         permissionDenied = status == .denied || status == .restricted

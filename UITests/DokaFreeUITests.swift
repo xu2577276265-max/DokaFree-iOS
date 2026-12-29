@@ -55,6 +55,34 @@ final class DokaFreeUITests: XCTestCase {
     }
 
     @MainActor
+    func testCameraControlsWithoutALens() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let guidance = app.buttons["camera.ar"]
+        XCTAssertTrue(guidance.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["camera.import"].exists)
+        XCTAssertTrue(app.buttons["camera.person.romy"].isSelected)
+        XCTAssertTrue(app.buttons["camera.film.doka_portrait"].isSelected)
+        snapshot("08-camera-controls")
+        guidance.tap()
+        XCTAssertEqual(guidance.value as? String, "关闭")
+        guidance.tap()
+        XCTAssertEqual(guidance.value as? String, "开启")
+        for (name, film) in [("nick", "fuji_chrome"), ("mina", "kodak_gold"),
+                             ("koji", "fuji_neg"), ("romy", "doka_portrait")] {
+            let person = app.buttons["camera.person.\(name)"]
+            person.tap()
+            XCTAssertTrue(person.isSelected)
+            XCTAssertTrue(app.buttons["camera.film.\(film)"].isSelected)
+        }
+        #else
+        throw XCTSkip("This case checks the camera controls on a simulator without hardware.")
+        #endif
+    }
+
+    @MainActor
     func testOfflineAnalysisAndRecommendation() throws {
         #if targetEnvironment(simulator)
         let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "coffee", withExtension: "png"))
