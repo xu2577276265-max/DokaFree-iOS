@@ -1,0 +1,56 @@
+name: Verify Doka Free on an iPhone simulator
+
+on:
+  push:
+    branches: [verify/simulator]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    if: github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 70
+    env:
+      DOKA_SIMULATOR_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare XcodeGen
+        run: bash Scripts/prepare-xcodegen.sh
+      - name: Generate project and identify the source revision
+        run: |
+          mkdir -p build/verification
+          xcodebuild -version | tee build/verification/xcode.txt
+          git rev-parse HEAD:DokaFree HEAD:Tests HEAD:UITests HEAD:project.yml | tee build/verification/source-trees.txt
+          xcodegen generate --spec project.yml
+      - name: Compile only the simulator and tests
+        timeout-minutes: 32
+        run: bash Scripts/test-simulator.sh build
+      - name: Preserve compiler diagnostics before starting iOS
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DokaFree-simulator-compile
+          path: build/verification/*.txt
+          retention-days: 7
+      - name: Run all Vision, photo and portrait UI tests
+        timeout-minutes: 32
+        run: bash Scripts/test-simulator.sh run
+      - name: Export XCTest results and actual screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DokaFree-verification
+          path: |
+            build/verification/*.txt
+            build/verification/summary.json
+            build/verification/screens/*
+          retention-days: 7

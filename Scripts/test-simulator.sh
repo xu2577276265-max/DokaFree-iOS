@@ -19,6 +19,10 @@ fi
 build_args=(-project DokaFree.xcodeproj -scheme DokaFree -configuration Debug
             -destination "id=$device" -derivedDataPath "$work/derived"
             -parallel-testing-enabled NO)
+if [[ -n "${DOKA_SIMULATOR_JOBS:-}" ]]; then
+    [[ "$DOKA_SIMULATOR_JOBS" =~ ^[1-9][0-9]*$ ]] || exit 2
+    build_args+=(-jobs "$DOKA_SIMULATOR_JOBS" "OTHER_SWIFT_FLAGS=\$(inherited) -j$DOKA_SIMULATOR_JOBS")
+fi
 if [[ "$mode" != run ]]; then
     xcodebuild "${build_args[@]}" build-for-testing 2>&1 | tee "$out/test-build.txt"
     if [[ "$mode" == build ]]; then exit 0; fi
