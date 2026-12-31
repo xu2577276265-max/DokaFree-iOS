@@ -1,7 +1,7 @@
-name: Follow the Romy ring through zoom, lock and printing
+name: Check the Romy camera sequence or full-size portrait processing
 on:
   push:
-    branches: [verify/sequence]
+    branches: [verify/sequence, verify/fullsize]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,18 +14,19 @@ jobs:
       DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
       DOKA_IOS_MAJOR: "26"
       DOKA_SIMULATOR_JOBS: "2"
+      DOKA_TEST: ${{ github.ref_name == 'verify/fullsize' && 'fullsize' || 'sequence' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Prepare XcodeGen
         run: bash Scripts/prepare-xcodegen.sh
-      - name: Exercise real face detection on a camera chart three times
+      - name: Exercise portrait processing three times
         run: bash Scripts/test-portrait-sequence.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: DokaFree-sequence
-          path: build/sequence/
+          name: DokaFree-${{ env.DOKA_TEST }}
+          path: build/${{ env.DOKA_TEST }}/
           if-no-files-found: error
           retention-days: 7
