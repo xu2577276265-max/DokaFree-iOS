@@ -27,9 +27,19 @@ if [[ "$mode" != run ]]; then
     xcodebuild "${build_args[@]}" build-for-testing 2>&1 | tee "$out/test-build.txt"
     if [[ "$mode" == build ]]; then exit 0; fi
 fi
-xcrun simctl boot "$device" || xcrun simctl list devices booted
+pass="${2:-1}"
+[[ "$pass" =~ ^[123]$ ]] || exit 2
+if [[ "$pass" != 1 ]]; then
+    out="$out/pass-$pass"
+    mkdir -p "$out"
+    # Each invocation gets an independent result bundle and attachments.
+    # Preserve the same built app and its preferences between launches.
+else
+    xcrun simctl boot "$device" || xcrun simctl list devices booted
+fi
 xcrun simctl bootstatus "$device" -b
 xcrun simctl list devices booted | tee "$out/device.txt"
+work="$(mktemp -d "$work/pass-$pass.XXXXXX")"
 
 # Keep failing tests and their screenshots visible, even on a runtime that
 # cannot run a particular Vision model.
@@ -46,6 +56,7 @@ if test -d "$work/Tests.xcresult"; then
     fi
 fi
 if [[ $status -eq 0 ]]; then
+    python3 Scripts/check-pass.py "$out" "$pass"
     for image in 01-analysis 02-recommended-film 03-ocr 04-film-menu \
         05-film-prints 06-photographers 07-composition 08-camera-controls \
         09-portrait 10-landscape 11-night 12-portrait-guide 13-portrait-framing \

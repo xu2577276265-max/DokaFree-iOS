@@ -99,6 +99,8 @@ jobs:
           path: build/DokaFree-Xcode.zip
           retention-days: 7
       - name: Compile the simulator app, tests and UI runner
+        env:
+          DOKA_SIMULATOR_JOBS: '2'
         run: bash Scripts/test-simulator.sh build
       - name: Launch original camera on the simulator
         id: launchoriginal
@@ -119,6 +121,20 @@ jobs:
             build/verification/*.txt
             build/verification/summary.json
             build/verification/screens/*
+          retention-days: 7
+      - name: Repeat the full suite on the same build (2 of 3)
+        if: success() && github.ref_name == 'verify/portrait'
+        run: bash Scripts/test-simulator.sh run 2
+      - name: Repeat the full suite on the same build (3 of 3)
+        if: success() && github.ref_name == 'verify/portrait'
+        run: bash Scripts/test-simulator.sh run 3
+      - name: Preserve independent results for passes 2 and 3
+        if: always() && github.ref_name == 'verify/portrait'
+        uses: actions/upload-artifact@v6
+        with:
+          name: DokaFree-repeat-tests
+          path: build/verification/pass-*
+          if-no-files-found: ignore
           retention-days: 7
       - name: Report any upstream failure separately
         if: always() && (steps.original.outcome == 'failure' || steps.launchoriginal.outcome == 'failure')
