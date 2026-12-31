@@ -10,12 +10,18 @@ case "$mode" in
     sequence) suite=PortraitSequenceTests ;;
     fullsize) suite=FullSizeTests ;;
     picker) suite=SystemPickerTests; target=DokaFreeUITests; directory=UITests ;;
+    metal) suite=MetalViewfinderTests; target=DokaFreeUITests; directory=UITests ;;
     *) exit 2 ;;
 esac
 out="$PWD/build/$mode"
 mkdir -p "$out"
 git rev-parse HEAD HEAD:DokaFree HEAD:Tests HEAD:UITests HEAD:project.yml >"$out/source.txt"
 cp "Scripts/$suite.swift" "$directory/$suite.swift"
+if [[ "$mode" == metal ]]; then
+    # No change to the shipping target. Adapt only the simulator fixture
+    # and require the actual MetalPreviewView source to remain byte-identical.
+    python3 Scripts/metal-input.py
+fi
 xcodegen generate --spec project.yml
 bash Scripts/test-simulator.sh build
 work="$(cat build/verification/test-work)"
@@ -42,12 +48,12 @@ for round in 1 2 3; do
     status=0
     xcodebuild "${args[@]}" -resultBundlePath "$result" test-without-building \
         2>&1 | tee "$prefix.log" || status=$?
-    if [[ "$mode" == picker && "$round" == 1 && "$status" != 0 ]] &&
+    if [[ "$target" == DokaFreeUITests && "$round" == 1 && "$status" != 0 ]] &&
         grep -Eq 'Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.' "$prefix.log" &&
         ! grep -Fq "Test Case '" "$prefix.log"; then
         cp "$prefix.log" "$prefix.accessibility-startup.log"
-        echo "::warning::System picker UI test runner failed before discovery. Preserving log and starting once more."
-        result="$work/picker-first-launch.xcresult"
+        echo "::warning::UI test runner failed before discovery. Preserving log and starting once more."
+        result="$work/ui-first-launch.xcresult"
         status=0
         xcodebuild "${args[@]}" -resultBundlePath "$result" test-without-building \
             2>&1 | tee "$prefix.log" || status=$?
@@ -58,6 +64,10 @@ for round in 1 2 3; do
     [[ "$status" == 0 ]] || exit "$status"
     if [[ "$mode" == sequence ]]; then
         test -s "$prefix/21-romy-sequence.png"
+    elif [[ "$mode" == metal ]]; then
+        for image in 25-still-forward 26-metal-forward 27-still-mirror 28-metal-mirror; do
+            test -s "$prefix/$image.png"
+        done
     elif [[ "$mode" == picker ]]; then
         test -s "$prefix/22-picker.png"
         test -s "$prefix/23-picker-portrait.png"
