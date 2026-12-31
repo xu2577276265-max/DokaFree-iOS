@@ -1,5 +1,6 @@
 """Require every discovered Xcode test on each pass, with no skipped cases."""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -7,6 +8,11 @@ import sys
 
 def validate(folder, iteration):
     summary = json.loads((folder / "summary.json").read_bytes())
+    requested = os.getenv("DOKA_SIMULATOR_MODEL")
+    if requested:
+        devices = summary["devicesAndConfigurations"]
+        if len(devices) != 1 or devices[0]["device"]["modelName"] != requested:
+            raise SystemExit(f"::error::Pass {iteration}: missing requested model {requested}")
     for field in ("failedTests", "skippedTests", "expectedFailures"):
         if summary.get(field) != 0:
             raise SystemExit(f"::error::Pass {iteration}: {field} = {summary.get(field)}")

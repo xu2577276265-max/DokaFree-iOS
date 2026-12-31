@@ -34,4 +34,6 @@
 
 用 iPhone 系统相机拍照后，在 Doka Free 右上角点带加号的照片图标，选一张已存到本机的照片。分析完成后点推荐胶片、按住预览对比，再点「保存到相册」另存。
 
+**iPhone 12 Pro Max 可以轻点背面启动。** 装好后在「快捷指令」新建「拍人像」，添加「打开 App」，选 Doka Free。到设置中搜索「轻点背面」，把「轻点三下」设为「拍人像」。解锁后快速轻点机背三下试用。[查看 Apple 的轻点背面说明](https://support.apple.com/zh-cn/guide/iphone/iphaa57e7885/ios)
+
 配备操作按钮的 iPhone 可以设置一键打开相机。先在「快捷指令」里[新建快捷指令](https://support.apple.com/zh-cn/guide/shortcuts/-apd84c576f8c/ios)，添加「打开 App」，选 Doka Free。然后到「设置 → 操作按钮 → 快捷指令」选择刚创建的指令。长按操作按钮即可启动，锁定时可能需要先解锁。[查看 Apple 的操作按钮说明](https://support.apple.com/zh-cn/guide/iphone/iphe89d61d66/ios)

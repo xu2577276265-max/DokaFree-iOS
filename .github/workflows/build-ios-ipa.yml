@@ -48,6 +48,11 @@ jobs:
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"
+      - name: Target the iPhone 12 Pro Max display on the iOS 26 compatibility run
+        if: github.ref_name == 'verify/ios26'
+        run: |
+          echo "DOKA_IOS_MAJOR=26" >> "$GITHUB_ENV"
+          echo "DOKA_SIMULATOR_MODEL=iPhone 12 Pro Max" >> "$GITHUB_ENV"
       - name: Prepare Xcode
         run: |
           xcodebuild -version
@@ -123,13 +128,13 @@ jobs:
             build/verification/screens/*
           retention-days: 7
       - name: Repeat the full suite on the same build (2 of 3)
-        if: success() && github.ref_name == 'verify/portrait'
+        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
         run: bash Scripts/test-simulator.sh run 2
       - name: Repeat the full suite on the same build (3 of 3)
-        if: success() && github.ref_name == 'verify/portrait'
+        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
         run: bash Scripts/test-simulator.sh run 3
       - name: Preserve independent results for passes 2 and 3
-        if: always() && github.ref_name == 'verify/portrait'
+        if: always() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
         uses: actions/upload-artifact@v6
         with:
           name: DokaFree-repeat-tests
