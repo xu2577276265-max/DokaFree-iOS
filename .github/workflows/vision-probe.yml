@@ -1,0 +1,44 @@
+name: Compare native Vision inputs on the CI host
+on:
+  push:
+    branches: [verify/vision]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare classifiers and body pose on macOS
+        run: |
+          set -o pipefail
+          mkdir -p build
+          swiftc -target "$(uname -m)-apple-macos15.0" Scripts/VisionProbe.swift -o build/check-host
+          build/check-host "$PWD/UITests" | tee build/host.txt
+      - name: Upload host evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Vision-host
+          path: build/host.txt
+          retention-days: 5
+      - name: Compare the same requests inside iOS
+        run: |
+          set -o pipefail
+          device="$(python3 Scripts/choose-simulator.py)"
+          xcrun simctl boot "$device" || xcrun simctl list devices booted
+          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target "$(uname -m)-apple-ios18.0-simulator" Scripts/VisionProbe.swift -o build/check-simulator
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl spawn "$device" "$PWD/build/check-simulator" "$PWD/UITests" | tee build/simulator.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Vision-simulator
+          path: build/simulator.txt
+          retention-days: 5
