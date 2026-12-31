@@ -119,6 +119,8 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(button.label.contains("半身"))
         XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
         let initialHalf = result.label
+        let cue = app.staticTexts["camera.guidance.cue"]
+        let initialCue = cue.label
         snapshot("12-portrait-guide")
         button.tap()
         let close = app.buttons["特写"]
@@ -134,7 +136,6 @@ final class DokaFreeUITests: XCTestCase {
         full.tap()
         XCTAssertTrue(result.waitForExistence(timeout: 40))
         XCTAssertTrue(button.label.contains("全身"))
-        let cue = app.staticTexts["camera.guidance.cue"]
         XCTAssertTrue(cue.label.contains("脚"), "Avoid a false lock on a cropped upper-body portrait")
         XCTAssertEqual(result.value as? String, "尚未确认双踝")
         snapshot("15-portrait-full")
@@ -146,9 +147,23 @@ final class DokaFreeUITests: XCTestCase {
         half.tap()
         XCTAssertTrue(result.waitForExistence(timeout: 35))
         XCTAssertTrue(button.label.contains("半身"))
-        XCTAssertEqual(result.label, initialHalf)
+        // Vision can put the eye midpoint a few pixels away on a new frame.
+        // Require the same tracking method and instruction. At 180 score
+        // points per frame width, a 2-point shift is about 1% of the frame.
+        func reading(_ label: String) throws -> (String, Int) {
+            let parts = label.components(separatedBy: " · 构图 ")
+            XCTAssertEqual(parts.count, 2)
+            let score = try XCTUnwrap(Int(parts.last ?? ""))
+            XCTAssertTrue((1...100).contains(score))
+            return (parts[0], score)
+        }
+        let first = try reading(initialHalf)
+        let final = try reading(result.label)
+        XCTAssertEqual(final.0, first.0)
+        XCTAssertEqual(cue.label, initialCue)
+        XCTAssertLessThanOrEqual(abs(final.1 - first.1), 2)
         XCTAssertFalse(cue.label.contains("脚"))
-        print("Romy framing passed: half, close, full, half", initialHalf)
+        print("Romy framing passed: half, close, full, half", first.0, first.1, final.1, initialCue)
         #else
         throw XCTSkip("Use a camera on the real iPhone.")
         #endif

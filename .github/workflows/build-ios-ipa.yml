@@ -38,7 +38,7 @@ jobs:
           ((inputs.runner == 'macos-26' || (github.event_name == 'push' && github.ref_name == 'verify/portrait')) && 'macos-26') ||
           ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && (github.ref_name == 'verify/ios18' || github.ref_name == 'feature/offline-photo-ai'))) && 'macos-15-intel') ||
           'macos-15' }}
-    timeout-minutes: 75
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,6 +61,9 @@ jobs:
         run: |
           echo "DOKA_VERIFY_UPDATE=1" >> "$GITHUB_ENV"
           echo "DOKA_SIMULATOR_MODEL=iPhone 12 Pro Max" >> "$GITHUB_ENV"
+      - name: Repeat compatibility checks on a second iPhone size
+        if: github.event_name == 'push' && github.ref_name == 'verify/ios18'
+        run: echo "DOKA_SIMULATOR_MODEL=iPhone 16 Pro" >> "$GITHUB_ENV"
       - name: Prepare Xcode
         run: |
           xcodebuild -version
@@ -136,13 +139,13 @@ jobs:
             build/verification/screens/*
           retention-days: 7
       - name: Repeat the full suite on the same build (2 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
+        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL != '')
         run: bash Scripts/test-simulator.sh run 2
       - name: Repeat the full suite on the same build (3 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
+        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL != '')
         run: bash Scripts/test-simulator.sh run 3
       - name: Preserve independent results for passes 2 and 3
-        if: always() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
+        if: always() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL != '')
         uses: actions/upload-artifact@v6
         with:
           name: DokaFree-repeat-tests
