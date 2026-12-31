@@ -4,24 +4,38 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
 mode="${DOKA_TEST:-sequence}"
+target=DokaFreeTests
+directory=Tests
 case "$mode" in
     sequence) suite=PortraitSequenceTests ;;
     fullsize) suite=FullSizeTests ;;
+    picker) suite=SystemPickerTests; target=DokaFreeUITests; directory=UITests ;;
     *) exit 2 ;;
 esac
 out="$PWD/build/$mode"
 mkdir -p "$out"
 git rev-parse HEAD HEAD:DokaFree HEAD:Tests HEAD:UITests HEAD:project.yml >"$out/source.txt"
-cp "Scripts/$suite.swift" "Tests/$suite.swift"
+cp "Scripts/$suite.swift" "$directory/$suite.swift"
 xcodegen generate --spec project.yml
 bash Scripts/test-simulator.sh build
 work="$(cat build/verification/test-work)"
 device="$(cat "$work/udid")"
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
+if [[ "$mode" == picker ]]; then
+    # The simulator was created for this run and contains no user photos.
+    # Import the known public fixture with Apple's picker, without any launch
+    # payload or a broad permission to read the user's photo library.
+    xcrun simctl install "$device" "$work/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
+    xcrun simctl addmedia "$device" UITests/portrait.png
+    xcrun simctl launch "$device" com.dokafree.camera
+    sleep 20
+    xcrun simctl terminate "$device" com.dokafree.camera
+    python3 Scripts/check-photo-write.py "$device" snapshot "$work/library.json"
+fi
 args=(-project DokaFree.xcodeproj -scheme DokaFree -configuration Debug
       -destination "id=$device" -derivedDataPath "$work/derived" -parallel-testing-enabled NO
-      "-only-testing:DokaFreeTests/$suite")
+      "-only-testing:$target/$suite")
 for round in 1 2 3; do
     prefix="$out/pass-$round"
     result="$work/sequence-$round.xcresult"
@@ -34,6 +48,11 @@ for round in 1 2 3; do
     [[ "$status" == 0 ]] || exit "$status"
     if [[ "$mode" == sequence ]]; then
         test -s "$prefix/21-romy-sequence.png"
+    elif [[ "$mode" == picker ]]; then
+        test -s "$prefix/22-picker.png"
+        test -s "$prefix/23-picker-portrait.png"
+        test -s "$prefix/24-picker-grade.png"
+        python3 Scripts/check-photo-write.py "$device" unchanged "$work/library.json" | tee "$prefix.txt"
     else
         test -s "$prefix/full-upright.jpg"
         test -s "$prefix/full-mirrored.jpg"

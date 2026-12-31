@@ -1,4 +1,5 @@
 """Verify newly written files on the temporary Actions simulator only."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,19 @@ if __name__ == "__main__":
     device_id, step, path = sys.argv[1:]
     folder = media(device_id)
     record = Path(path)
+    if step in ("snapshot", "unchanged"):
+        # Record checksums, never the contents of the disposable media library.
+        digests = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in originals(folder)}
+        if not digests:
+            raise SystemExit("No test image in disposable simulator")
+        if step == "snapshot":
+            record.write_text(json.dumps(digests))
+        elif digests != json.loads(record.read_text()):
+            raise SystemExit("Import, preview or closing the studio modified the library")
+        else:
+            print("Picker: photo count and file hashes unchanged")
+        sys.exit(0)
     if step == "before":
         record.write_text(json.dumps(sorted(str(p.relative_to(folder)) for p in originals(folder))))
         sys.exit(0)

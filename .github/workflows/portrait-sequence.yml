@@ -1,20 +1,20 @@
-name: Check the Romy camera sequence or full-size portrait processing
+name: Check Romy, full-size portraits or the system photo picker
 on:
   push:
-    branches: [verify/sequence, verify/fullsize]
+    branches: [verify/sequence, verify/fullsize, verify/picker]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   sequence:
     if: github.event.repository.private == false
-    runs-on: macos-26-intel
+    runs-on: ${{ github.ref_name == 'verify/picker' && 'xcode-27' || 'macos-26-intel' }}
     timeout-minutes: 55
     env:
       DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
-      DOKA_IOS_MAJOR: "26"
+      DOKA_IOS_MAJOR: ${{ github.ref_name == 'verify/picker' && '27' || '26' }}
       DOKA_SIMULATOR_JOBS: "2"
-      DOKA_TEST: ${{ github.ref_name == 'verify/fullsize' && 'fullsize' || 'sequence' }}
+      DOKA_TEST: ${{ github.ref_name == 'verify/fullsize' && 'fullsize' || github.ref_name == 'verify/picker' && 'picker' || 'sequence' }}
     steps:
       - uses: actions/checkout@v6
         with:
