@@ -118,6 +118,7 @@ final class DokaFreeUITests: XCTestCase {
         let button = app.buttons["camera.portraitMode"]
         XCTAssertTrue(button.label.contains("半身"))
         XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
+        let initialHalf = result.label
         snapshot("12-portrait-guide")
         button.tap()
         let close = app.buttons["特写"]
@@ -137,6 +138,17 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(cue.label.contains("脚"), "Avoid a false lock on a cropped upper-body portrait")
         XCTAssertEqual(result.value as? String, "尚未确认双踝")
         snapshot("15-portrait-full")
+        // A→B→C→A must re-detect the same person, without retaining the
+        // missing-ankle warning or losing the original half-length guide.
+        button.tap()
+        let half = app.buttons["半身"]
+        XCTAssertTrue(half.waitForExistence(timeout: 8))
+        half.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 35))
+        XCTAssertTrue(button.label.contains("半身"))
+        XCTAssertEqual(result.label, initialHalf)
+        XCTAssertFalse(cue.label.contains("脚"))
+        print("Romy framing passed: half, close, full, half", initialHalf)
         #else
         throw XCTSkip("Use a camera on the real iPhone.")
         #endif

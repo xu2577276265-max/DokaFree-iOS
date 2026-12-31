@@ -23,6 +23,8 @@ def validate(folder, iteration):
     cases = sorted(re.findall(r"Test Case '([^']+)' passed", log))
     if len(cases) != count or len(set(cases)) != count or re.search(r"Test Case '[^']+' failed", log):
         raise SystemExit(f"::error::Expected {count} passing cases, found {len(cases)}")
+    if log.count("Romy framing passed: half, close, full, half") != 1:
+        raise SystemExit("::error::Missing the return to the original half-length framing")
     if iteration > 1:
         previous = (folder.parent / "cases.txt").read_text(encoding="utf8").splitlines()
         if cases != previous:

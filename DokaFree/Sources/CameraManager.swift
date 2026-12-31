@@ -111,29 +111,55 @@ final class CameraManager: NSObject, ObservableObject {
     private var toastID = UUID()
 
     #if DEBUG && targetEnvironment(simulator)
-    // The simulator cannot supply a camera sample. Use the same Vision
-    // analyzer on one known test image, without enabling the shutter.
+    // Re-play a short burst from a frozen, ungraded bitmap. The simulator has
+    // no capture connection to deliver a subsequent frame when framing changes.
     @Published private(set) var sampleFrame: UIImage?
-    private var sampleInput: CIImage?
+    private var sampleInput: CGImage?
+    private var sampleGeneration = 0
+    private var sampleObservations = 0
 
     func showPortraitSample(_ original: UIImage, framing: PortraitFraming) {
         sampleInput = nil
         portraitFraming = framing
-        guard let source = CIImage(image: original) else { return }
-        let cropped = pipeline.cropToAspect(source, ratio: aspectRatio)
-        sampleInput = cropped
+        // Decode once, independent of UIImage's discardable JPEG backing.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        let decoded = UIGraphicsImageRenderer(size: original.size, format: format).image { _ in
+            original.draw(at: .zero)
+        }
+        guard let bitmap = decoded.cgImage else { return }
+        sampleInput = bitmap
+        let cropped = pipeline.cropToAspect(CIImage(cgImage: bitmap), ratio: aspectRatio)
         let params = FilmPreset.byId(selectedFilterId).params
         sampleFrame = pipeline.renderUIImage(pipeline.apply(to: cropped, params: params, includeGrain: false))
         analyzePortraitSample()
     }
 
     private func analyzePortraitSample() {
-        guard let sampleInput else { return }
+        sampleGeneration += 1
+        sampleObservations = 0
         analyzer.startMotionUpdates()
         analyzer.resetTracking()
-        analyzer.analyzeIfReady(ciImage: sampleInput, photographerId: "romy", framing: portraitFraming) {
+        deliverSampleFrame(generation: sampleGeneration)
+    }
+
+    private func deliverSampleFrame(generation: Int) {
+        guard generation == sampleGeneration, let sampleInput, sampleObservations < 3 else { return }
+        let frame = pipeline.cropToAspect(CIImage(cgImage: sampleInput), ratio: aspectRatio)
+        analyzer.analyzeIfReady(ciImage: frame, photographerId: "romy", framing: portraitFraming) {
             [weak self] observation in
-            self?.composition = observation
+            guard let self, generation == self.sampleGeneration else { return }
+            self.sampleObservations += 1
+            let state = self.stability.update(observation, at: ProcessInfo.processInfo.systemUptime)
+            // Always publish the last measurement, including when no person
+            // was found. Never use a prior mode's face or wait for a hit.
+            if self.sampleObservations == 3 { self.composition = state }
+        }
+        // Like captureOutput, keep supplying pixels while Vision is busy.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.deliverSampleFrame(generation: generation)
         }
     }
     #endif
@@ -266,6 +292,9 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func invalidatePreview() {
         generation += 1
+        #if DEBUG && targetEnvironment(simulator)
+        sampleGeneration += 1
+        #endif
         isReady = false
         availableZoomSteps = []
         updatePreview()
