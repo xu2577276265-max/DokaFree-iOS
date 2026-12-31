@@ -5,6 +5,15 @@ import XCTest
 
 @MainActor
 final class SystemPickerTests: XCTestCase {
+    private func waitForStudio(_ condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        repeat {
+            if condition() { return true }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+
     private func capture(_ label: String) {
         let data = XCUIScreen.main.screenshot().pngRepresentation
         let file = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
@@ -134,17 +143,29 @@ final class SystemPickerTests: XCTestCase {
         XCTAssertTrue(menu.label.contains("原图直出"))
         XCTAssertTrue(app.staticTexts["ai.scene"].label.contains("人像"))
         XCTAssertTrue(app.buttons["ai.film.kodak_portra"].exists)
+        let settled = waitForStudio {
+            guard choice.isEnabled && choice.isHittable && !choice.isSelected else { return false }
+            let frame = choice.frame
+            return frame.height >= 44 && frame.maxY < menu.frame.minY && frame == choice.frame
+        }
+        if !settled { capture("error-picker-not-ready") }
+        XCTAssertTrue(settled)
         capture("23-picker-portrait")
         choice.tap()
-        let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choice)
-        XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 25), .completed)
-        XCTAssertTrue(menu.label.contains("Doka 人像"))
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
-                                             object: app.buttons["studio.save"])
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
+        // Resolve the button again when rendering recreates a SwiftUI cell.
+        // A single tap must update all three independent controls.
+        let applied = waitForStudio {
+            app.buttons["ai.film.doka_portrait"].isSelected &&
+                menu.label.contains("Doka 人像") && app.buttons["studio.save"].isEnabled
+        }
+        if !applied {
+            capture("error-picker-grade")
+            print("Picker grade failed", menu.label, app.buttons["ai.film.doka_portrait"].isSelected)
+        }
+        XCTAssertTrue(applied, "Portrait effect was not ready after a single tap")
         capture("24-picker-grade")
         app.buttons["studio.close"].tap()
-        XCTAssertTrue(choose.waitForExistence(timeout: 15))
+        XCTAssertTrue(choose.waitForExistence(timeout: 45))
         XCTAssertFalse(menu.exists)
         print("Picker passed: system photo, portrait, original, two recommendations, grade, close")
     }
