@@ -92,6 +92,31 @@ enum VisionAcceptance {
         try require(text.contains("DOKA2026") && text.contains("胶片相机"), "Bilingual OCR failed")
     }
 
+    static func checkCompression(_ name: String, _ scene: PhotoScene) async throws {
+        let url = URL(fileURLWithPath: "UITests").appendingPathComponent(name)
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 480]
+        let bytes = NSMutableData()
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let writer = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil)
+        else { throw CheckFailure(reason: "Could not prepare JPEG") }
+        CGImageDestinationAddImage(writer, small, [kCGImageDestinationLossyCompressionQuality: 0.76] as CFDictionary)
+        guard CGImageDestinationFinalize(writer), let jpeg = CGImageSourceCreateWithData(bytes, nil),
+              let compressed = CGImageSourceCreateImageAtIndex(jpeg, 0, nil)
+        else { throw CheckFailure(reason: "Could not load compressed image") }
+        let results = try await OnDevicePhotoAnalyzer.analyze(compressed)
+        print("JPEG model", name, results.scene.rawValue, results.aesthetics)
+        try require(!results.usesImageFeatures && results.scene == scene, "Native JPEG analysis failed for \(name)")
+        if scene != .portrait {
+            for pixels in [try image(name), compressed] {
+                let estimate = ImageFeatures.estimate(image: pixels, faceArea: 0, text: nil)
+                print("Feature estimate", name, pixels.width, estimate?.scene.rawValue ?? "nil")
+                try require(estimate?.scene == scene, "Feature estimate failed for \(name)")
+            }
+        }
+    }
+
     static func run() async throws {
         let examples: [(String, PhotoScene, String)] = [
             ("portrait.png", .portrait, "doka_portrait"), ("coffee.png", .food, "kodak_gold"),
@@ -114,6 +139,7 @@ enum VisionAcceptance {
             try require(films.first == film && films.count == 2, "Wrong film choices for \(name)")
             scores.insert(value)
             tags.insert(ranked)
+            try await checkCompression(name, expected)
         }
         try require(scores.count >= 3 && tags.count == 4, "Indistinguishable model outputs")
         try checkPortrait("standing.jpg", standing: true)

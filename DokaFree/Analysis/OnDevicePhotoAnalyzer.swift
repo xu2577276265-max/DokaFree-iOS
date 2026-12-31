@@ -82,7 +82,7 @@ enum OnDevicePhotoAnalyzer {
         #else
         private lazy var context = CIContext(options: [.cacheIntermediates: false])
         #endif
-        private var control: ([PhotoLabel], PhotoInsights.Aesthetics)?
+        private var controls: [([PhotoLabel], PhotoInsights.Aesthetics)] = []
 
         func run(_ source: Source, using runner: RequestRunner) throws -> PhotoInsights {
             try Task.checkCancellation()
@@ -108,8 +108,7 @@ enum OnDevicePhotoAnalyzer {
             try Task.checkCancellation()
             if let labels, VisionSelfCheck.needsControl(labels),
                try matchesControl(labels, aesthetics, using: runner) {
-                guard let pixels = sampleRGBA(image),
-                      let estimate = ImageFeatures.estimate(rgba: pixels, faceArea: faceArea ?? 0,
+                guard let estimate = ImageFeatures.estimate(image: image, faceArea: faceArea ?? 0,
                                                             text: text) else { throw Failure.visionUnavailable }
                 #if DEBUG
                 print("Vision self-check failed. Using local image features:", estimate.scene.rawValue)
@@ -136,38 +135,37 @@ enum OnDevicePhotoAnalyzer {
         private func matchesControl(_ labels: [PhotoLabel], _ aesthetics: PhotoInsights.Aesthetics,
                                     using runner: RequestRunner) throws -> Bool {
             guard case .score = aesthetics else { return false }
-            if control == nil {
+            while controls.count < 2 {
                 guard let chart = CGContext(data: nil, width: 400, height: 400, bitsPerComponent: 8,
                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 else { return false }
-                chart.setFillColor(red: 0.04, green: 0.15, blue: 0.75, alpha: 1)
-                chart.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
-                chart.setFillColor(red: 0.94, green: 0.8, blue: 0.2, alpha: 1)
-                for i in 0..<4 {
-                    chart.fillEllipse(in: CGRect(x: 100 * i, y: 100 * i, width: 96, height: 96))
+                if controls.isEmpty {
+                    chart.setFillColor(red: 0.04, green: 0.15, blue: 0.75, alpha: 1)
+                    chart.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
+                    chart.setFillColor(red: 0.94, green: 0.8, blue: 0.2, alpha: 1)
+                    for i in 0..<4 {
+                        chart.fillEllipse(in: CGRect(x: 100 * i, y: 100 * i, width: 96, height: 96))
+                    }
+                } else {
+                    for i in 0..<16 {
+                        chart.setFillColor(gray: CGFloat(i) / 15, alpha: 1)
+                        chart.fill(CGRect(x: 25 * i, y: 0, width: 25, height: 400))
+                    }
                 }
                 guard let bitmap = chart.makeImage() else { return false }
                 let handler = makeVisionHandler(bitmap)
                 guard let values = try classify(handler, using: runner) else { return false }
                 let baseline = try score(handler, using: runner)
-                if case .score = baseline { control = (Array(values.prefix(5)), baseline) }
+                guard case .score = baseline else { return false }
+                controls.append((Array(values.prefix(5)), baseline))
             }
-            guard let control else { return false }
-            return VisionSelfCheck.repeatsControl(labels, aesthetics, control: control.0, controlScore: control.1)
-        }
-
-        private func sampleRGBA(_ image: CGImage) -> [UInt8]? {
-            let side = ImageFeatures.side
-            let info = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-            guard let sample = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                                         bytesPerRow: 4 * side, space: CGColorSpaceCreateDeviceRGB(),
-                                         bitmapInfo: info), let data = sample.data else { return nil }
-            sample.interpolationQuality = .medium
-            sample.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return withExtendedLifetime(sample) {
-                Array(UnsafeRawBufferPointer(start: data, count: 4 * side * side))
-            }
+            let a = controls[0], b = controls[1]
+            // A JPEG sometimes perturbs the output more than the two
+            // unrelated controls do. Compare those independently as well.
+            return VisionSelfCheck.repeatsControl(a.0, a.1, control: b.0, controlScore: b.1)
+                || VisionSelfCheck.repeatsControl(labels, aesthetics, control: a.0, controlScore: a.1)
+                || VisionSelfCheck.repeatsControl(labels, aesthetics, control: b.0, controlScore: b.1)
         }
 
         private func score(_ handler: VNImageRequestHandler,

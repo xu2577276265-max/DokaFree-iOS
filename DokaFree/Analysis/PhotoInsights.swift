@@ -56,8 +56,13 @@ enum VisionSelfCheck {
                                control: [PhotoLabel], controlScore: PhotoInsights.Aesthetics) -> Bool {
         guard case .score = score, score == controlScore,
               labels.count >= 5, control.count >= 5 else { return false }
-        return zip(labels.prefix(5), control.prefix(5)).allSatisfy { pair in
-            pair.0.name == pair.1.name && abs(pair.0.confidence - pair.1.confidence) < 0.00001
+        // Observations with tied scores can trade places. Resizing and JPEG
+        // decoding can perturb a broken output by a fraction of a percentage
+        // point. Compare the same labels, allowing sub-percent drift.
+        let lhs = labels.prefix(5).sorted { $0.name < $1.name }
+        let rhs = control.prefix(5).sorted { $0.name < $1.name }
+        return zip(lhs, rhs).allSatisfy { pair in
+            pair.0.name == pair.1.name && abs(pair.0.confidence - pair.1.confidence) < 0.008
         }
     }
 }

@@ -34,6 +34,25 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(tags.count, 3, "Identical tags on unrelated photos: \(tags)")
     }
 
+    func testResizedJPEGKeepsSceneAndFilmChoices() async throws {
+        let photos: [(String, String, PhotoScene)] = [
+            ("coffee", "png", .food), ("landscape", "jpg", .landscape), ("night", "jpg", .night)
+        ]
+        for (name, ext, expected) in photos {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: ext))
+            let image = try XCTUnwrap(UIImage(contentsOfFile: url.path))
+            let small = try XCTUnwrap(image.preparingThumbnail(of: CGSize(width: 480, height: 480)))
+            let data = try XCTUnwrap(small.jpegData(compressionQuality: 0.76))
+            let compressed = try XCTUnwrap(UIImage(data: data))
+            let report = try await OnDevicePhotoAnalyzer.analyze(compressed)
+            XCTAssertEqual(report.scene, expected, name)
+            XCTAssertEqual(report.scene.suggestedFilms.map(\.id), expected.suggestedFilms.map(\.id))
+            let estimate = ImageFeatures.estimate(image: try XCTUnwrap(compressed.cgImage), faceArea: 0, text: nil)
+            XCTAssertEqual(estimate?.scene, expected, "Feature estimate for \(name)")
+            XCTAssertEqual(estimate?.usesImageFeatures, true)
+        }
+    }
+
     private func sample() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

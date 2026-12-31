@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// A conservative last resort when Vision returns the very same distribution
 /// for the photo and a control image. These are measured features, not object
@@ -7,13 +10,28 @@ enum ImageFeatures {
     static let side = 96
     private static let count = side * side
 
+    #if canImport(CoreGraphics)
+    static func estimate(image: CGImage, faceArea: Double, text: String?) -> PhotoInsights? {
+        let info = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let sample = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                     bytesPerRow: 4 * side, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: info), let data = sample.data else { return nil }
+        sample.interpolationQuality = .medium
+        sample.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let pixels = withExtendedLifetime(sample) {
+            Array(UnsafeRawBufferPointer(start: data, count: 4 * side * side))
+        }
+        return estimate(rgba: pixels, faceArea: faceArea, text: text)
+    }
+    #endif
+
     static func estimate(rgba: [UInt8], faceArea: Double, text: String?) -> PhotoInsights? {
         guard rgba.count == 4 * count else { return nil }
         var luminance = [Double](repeating: 0, count: count)
         var rim = [Bool](repeating: false, count: count)
         var warm = rim
         var sum = 0.0, squares = 0.0, edges = 0.0
-        var dim = 0, lights = 0, clipped = 0, cool = 0, green = 0, warmCount = 0
+        var dim = 0, clipped = 0, cool = 0, green = 0, warmCount = 0
         for i in 0..<count {
             let r = Double(rgba[4 * i]) / 255
             let g = Double(rgba[4 * i + 1]) / 255
@@ -25,7 +43,6 @@ enum ImageFeatures {
             if i % side != 0 { edges += abs(y - luminance[i - 1]) }
             if i >= side { edges += abs(y - luminance[i - side]) }
             if y < 0.25 { dim += 1 }
-            if y > 0.75 { lights += 1 }
             if y < 0.04 || y > 0.96 { clipped += 1 }
             if b - r > 0.06 { cool += 1 }
             if g > max(r, b) + 0.018 { green += 1 }
@@ -38,6 +55,21 @@ enum ImageFeatures {
         let mean = sum / n
         let contrast = sqrt(max(0, squares / n - mean * mean))
         let detail = edges / Double(2 * side * (side - 1))
+        // Downsampling blends point lights into the background. Look for
+        // local brightness peaks relative to their surroundings, rather than
+        // counting only pixels near white. A dark room alone is insufficient.
+        let threshold = max(0.52, mean + 1.5 * contrast)
+        var lights = 0, peaks = 0
+        for y in 2..<(side - 2) {
+            for x in 2..<(side - 2) {
+                let i = y * side + x
+                guard luminance[i] > threshold else { continue }
+                lights += 1
+                let vertical = luminance[i - 2 * side] + luminance[i + 2 * side]
+                let horizontal = luminance[i - 2] + luminance[i + 2]
+                if luminance[i] > (vertical + horizontal) * 0.25 + 0.1 { peaks += 1 }
+            }
+        }
         let upper = luminance.prefix(count / 3).reduce(0, +)
         let lower = luminance.suffix(count / 3).reduce(0, +)
         let bandDifference = abs(upper - lower) * 3 / n
@@ -48,8 +80,8 @@ enum ImageFeatures {
         if face {
             scene = .portrait
             features.append("人脸")
-        } else if varied && mean < 0.32 && dim > count / 2 &&
-                    lights > count / 200 && lights < count / 6 {
+        } else if varied && mean < 0.32 && dim * 5 > count * 2 &&
+                    peaks > count / 200 && lights < count / 6 {
             scene = .night
             features.append("暗部点光")
         } else if varied && warmCount > count / 5 && enclosedMeal(rim: rim, warm: warm) {

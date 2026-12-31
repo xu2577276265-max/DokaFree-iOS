@@ -75,6 +75,8 @@ final class PhotoInsightsTests: XCTestCase {
             VisionSelfCheck.repeatsControl(labels, .score(62), control: alternative, controlScore: score)
         }
         XCTAssertTrue(repeats(labels, .score(62)))
+        let drift = labels.reversed().map { PhotoLabel($0.name, confidence: $0.confidence + 0.0045) }
+        XCTAssertTrue(repeats(drift, .score(62)))
         XCTAssertFalse(repeats(labels, .score(63)))
         XCTAssertFalse(repeats(labels, .unavailable))
         XCTAssertFalse(repeats([], .score(62)))
@@ -83,6 +85,20 @@ final class PhotoInsightsTests: XCTestCase {
         XCTAssertFalse(repeats(different, .score(62)))
         different[4] = PhotoLabel("tree", confidence: 0.4)
         XCTAssertFalse(repeats(different, .score(62)))
+    }
+
+    func testDimDetailRequiresSeparatePointsOfLight() {
+        let side = ImageFeatures.side
+        let dark = [UInt8](arrayLiteral: 22, 29, 41, 255)
+        let light: [UInt8] = [177, 160, 157, 255]
+        var night: [UInt8] = [], flat: [UInt8] = []
+        for n in 0..<(side * side) {
+            let x = n % side, y = n / side
+            night += x % 6 < 2 && y % 6 < 2 ? light : dark
+            flat += y < 10 ? light : dark
+        }
+        XCTAssertEqual(ImageFeatures.estimate(rgba: night, faceArea: 0, text: nil)?.scene, .night)
+        XCTAssertEqual(ImageFeatures.estimate(rgba: flat, faceArea: 0, text: nil)?.scene, .unknown)
     }
 
     func testFeatureEstimateRejectsBlackFrameWarmTableAndEmptyRim() throws {
