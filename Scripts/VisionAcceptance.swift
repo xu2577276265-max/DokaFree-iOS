@@ -1,6 +1,7 @@
 // Builds the shipping analyzer / portrait measurements against native Vision.
 // No simulator workaround, precomputed observations, or results enter this run.
 import CoreText
+import CoreImage
 import Foundation
 import ImageIO
 import Vision
@@ -24,9 +25,25 @@ enum VisionAcceptance {
         return pixels
     }
 
-    static func checkPortrait(_ name: String, standing: Bool) throws {
+    static func checkPortrait(_ name: String, standing: Bool, preview: Bool = false) throws {
         let pixels = try image(name)
-        let handler = makeVisionHandler(pixels)
+        let handler: VNImageRequestHandler
+        if preview {
+            let input = CIImage(cgImage: pixels)
+            let size = input.extent
+            let width = min(size.width, size.height * 0.75)
+            let height = min(size.height, size.width / 0.75)
+            let crop = CGRect(x: size.midX - width / 2, y: size.midY - height / 2,
+                              width: width, height: height)
+            let scale = min(1, 640 / height)
+            let small = input.cropped(to: crop)
+                .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            handler = VNImageRequestHandler(ciImage: small, options: [:])
+            print("Portrait preview", name, small.extent)
+        } else {
+            handler = makeVisionHandler(pixels)
+        }
         let faces = VNDetectFaceRectanglesRequest()
         try handler.perform([faces])
         let found = faces.results ?? []
@@ -83,6 +100,7 @@ enum VisionAcceptance {
         var scores = Set<Int>(), tags = Set<[String]>()
         for (name, expected, film) in examples {
             let report = try await OnDevicePhotoAnalyzer.analyze(image(name))
+            try require(!report.usesImageFeatures, "Native model was replaced by an estimate for \(name)")
             let ranked = report.tags ?? []
             let films = report.scene.suggestedFilms.map(\.id)
             print("Vision", name, report.scene.rawValue, report.aesthetics,
@@ -100,6 +118,8 @@ enum VisionAcceptance {
         try require(scores.count >= 3 && tags.count == 4, "Indistinguishable model outputs")
         try checkPortrait("standing.jpg", standing: true)
         try checkPortrait("portrait.png", standing: false)
+        try checkPortrait("standing.jpg", standing: true, preview: true)
+        try checkPortrait("portrait.png", standing: false, preview: true)
         try await checkText()
         print("Native Vision acceptance passed")
     }

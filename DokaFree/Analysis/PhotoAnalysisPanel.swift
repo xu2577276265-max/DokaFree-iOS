@@ -69,17 +69,21 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 28) {
                 sceneBlock(insights.scene)
-                scoreBlock(insights.aesthetics)
+                scoreBlock(insights.aesthetics, estimated: insights.usesImageFeatures)
             }.fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 12) {
                 sceneBlock(insights.scene)
-                scoreBlock(insights.aesthetics)
+                scoreBlock(insights.aesthetics, estimated: insights.usesImageFeatures)
             }
+        }
+        if insights.usesImageFeatures {
+            detail("Vision 评分和分类异常，按明暗、细节与轮廓估算。")
+                .accessibilityIdentifier("ai.estimate")
         }
         recommendations(insights.scene)
         Divider()
         VStack(alignment: .leading, spacing: 7) {
-            Text("物体标签").font(.subheadline.weight(.medium))
+            Text(insights.usesImageFeatures ? "画面特征" : "物体标签").font(.subheadline.weight(.medium))
             if let tags = insights.tags {
                 if tags.isEmpty {
                     detail("未发现明显物体")
@@ -133,9 +137,9 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
         .accessibilityIdentifier("ai.scene")
     }
 
-    private func scoreBlock(_ score: PhotoInsights.Aesthetics) -> some View {
+    private func scoreBlock(_ score: PhotoInsights.Aesthetics, estimated: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            detail("美学评分")
+            detail(estimated ? "画面参考分" : "美学评分")
             switch score {
             case .score(let value):
                 HStack(alignment: .firstTextBaseline, spacing: 4) {

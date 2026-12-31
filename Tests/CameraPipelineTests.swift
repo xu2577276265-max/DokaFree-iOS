@@ -9,10 +9,18 @@ final class CameraPipelineTests: XCTestCase {
         guard #available(iOS 18.0, *) else { throw XCTSkip("Aesthetics requires iOS 18") }
         var scores = Set<Int>()
         var tags = Set<[String]>()
-        for (name, ext) in [("coffee", "png"), ("landscape", "jpg"), ("night", "jpg")] {
+        let photos: [(String, String, PhotoScene)] = [
+            ("coffee", "png", .food), ("landscape", "jpg", .landscape), ("night", "jpg", .night)
+        ]
+        for (name, ext, expected) in photos {
             let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: ext))
             let input = try XCTUnwrap(UIImage(contentsOfFile: url.path))
             let result = try await OnDevicePhotoAnalyzer.analyze(input)
+            XCTAssertEqual(result.scene, expected, name)
+            print("Analysis path", name, result.usesImageFeatures ? "feature estimate" : "native Vision")
+            #if !targetEnvironment(simulator)
+            XCTAssertFalse(result.usesImageFeatures, "Physical device must pass the native Vision checks")
+            #endif
             guard case .score(let score) = result.aesthetics else {
                 XCTFail("Missing aesthetics for \(name)")
                 continue
@@ -23,7 +31,7 @@ final class CameraPipelineTests: XCTestCase {
             tags.insert(detected)
         }
         XCTAssertGreaterThan(scores.count, 1, "Identical scores on unrelated photos: \(scores)")
-        XCTAssertGreaterThan(tags.count, 1, "Identical tags on unrelated photos: \(tags)")
+        XCTAssertEqual(tags.count, 3, "Identical tags on unrelated photos: \(tags)")
     }
 
     private func sample() -> UIImage {

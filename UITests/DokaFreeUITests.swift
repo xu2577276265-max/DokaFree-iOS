@@ -76,6 +76,10 @@ final class DokaFreeUITests: XCTestCase {
         let identifiers = Set(choices.allElementsBoundByIndex.map { $0.identifier })
         let expected = Set(expectedFilms.map { "ai.film." + $0 })
         XCTAssertTrue(app.staticTexts["ai.scene"].label.contains(scene))
+        let isEstimate = app.staticTexts["ai.estimate"].exists
+        let score = app.descendants(matching: .any).matching(identifier: "ai.score").firstMatch
+        XCTAssertTrue(score.label.contains(isEstimate ? "画面参考分" : "美学评分"))
+        XCTAssertFalse(app.staticTexts["ai.tags"].label.isEmpty)
         XCTAssertEqual(identifiers, expected, "Expected \(scene). \(app.debugDescription)")
         #else
         throw XCTSkip("The injected input fixture is simulator-only.")

@@ -64,6 +64,55 @@ final class PhotoInsightsTests: XCTestCase {
         XCTAssertEqual(PhotoSceneClassifier.tags(for: many).count, 6)
     }
 
+    func testControlNeedsSameLabelsConfidencesAndScore() {
+        let labels = ["flower", "petal", "leaf", "grass", "garden"].map {
+            PhotoLabel($0, confidence: 0.4)
+        }
+        XCTAssertTrue(VisionSelfCheck.needsControl(labels))
+        XCTAssertFalse(VisionSelfCheck.needsControl([]))
+        XCTAssertFalse(VisionSelfCheck.needsControl([PhotoLabel("person", confidence: 0.91)] + labels))
+        func repeats(_ alternative: [PhotoLabel], _ score: PhotoInsights.Aesthetics) -> Bool {
+            VisionSelfCheck.repeatsControl(labels, .score(62), control: alternative, controlScore: score)
+        }
+        XCTAssertTrue(repeats(labels, .score(62)))
+        XCTAssertFalse(repeats(labels, .score(63)))
+        XCTAssertFalse(repeats(labels, .unavailable))
+        XCTAssertFalse(repeats([], .score(62)))
+        var different = labels
+        different[4] = PhotoLabel("garden", confidence: 0.39)
+        XCTAssertFalse(repeats(different, .score(62)))
+        different[4] = PhotoLabel("tree", confidence: 0.4)
+        XCTAssertFalse(repeats(different, .score(62)))
+    }
+
+    func testFeatureEstimateRejectsBlackFrameWarmTableAndEmptyRim() throws {
+        let side = ImageFeatures.side
+        XCTAssertNil(ImageFeatures.estimate(rgba: [0, 0], faceArea: 0, text: nil))
+        let dark = [UInt8](repeating: 0, count: 4 * side * side)
+        let blank = try XCTUnwrap(ImageFeatures.estimate(rgba: dark, faceArea: 0, text: nil))
+        XCTAssertEqual(blank.scene, .unknown)
+        XCTAssertTrue(blank.usesImageFeatures)
+        XCTAssertEqual(blank.aesthetics, .score(0))
+        var table: [UInt8] = [], empty: [UInt8] = [], meal: [UInt8] = []
+        for i in 0..<(side * side) {
+            let x = i % side - side / 2, y = i / side - side / 2
+            let d = x * x + y * y
+            let wood: [UInt8] = (x + y) % 7 == 0 ? [220, 135, 60, 255] : [130, 73, 26, 255]
+            let white: [UInt8] = [246, 245, 225, 255]
+            table += wood
+            empty += d < 900 ? white : wood
+            meal += (400..<900).contains(d) ? white : wood
+        }
+        for pixels in [table, empty] {
+            XCTAssertEqual(ImageFeatures.estimate(rgba: pixels, faceArea: 0, text: nil)?.scene, .unknown)
+        }
+        let plate = try XCTUnwrap(ImageFeatures.estimate(rgba: meal, faceArea: 0, text: "MENU"))
+        XCTAssertTrue(plate.usesImageFeatures)
+        XCTAssertEqual(plate.scene, .food)
+        XCTAssertEqual(plate.text, "MENU")
+        XCTAssertEqual(ImageFeatures.estimate(rgba: meal, faceArea: 0.05, text: nil)?.scene, .portrait)
+    }
+
     private func scene(_ labels: [PhotoLabel], face: Double = 0,
                        brightness: Double? = nil) -> PhotoScene {
         PhotoSceneClassifier.classify(labels, largestFaceArea: face, brightness: brightness)

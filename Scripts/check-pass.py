@@ -11,11 +11,11 @@ def validate(folder, iteration):
         if summary.get(field) != 0:
             raise SystemExit(f"::error::Pass {iteration}: {field} = {summary.get(field)}")
     count = summary.get("passedTests", 0)
-    if summary.get("result") != "Passed" or count < 41 or summary.get("totalTestCount") != count:
+    if summary.get("result") != "Passed" or count < 46 or summary.get("totalTestCount") != count:
         raise SystemExit(f"::error::Pass {iteration}: incomplete XCTest result ({count} passed)")
     log = (folder / "tests.txt").read_text(encoding="utf8", errors="replace")
-    cases = sorted(set(re.findall(r"Test Case '([^']+)' passed", log)))
-    if len(cases) != count:
+    cases = sorted(re.findall(r"Test Case '([^']+)' passed", log))
+    if len(cases) != count or len(set(cases)) != count or re.search(r"Test Case '[^']+' failed", log):
         raise SystemExit(f"::error::Expected {count} passing cases, found {len(cases)}")
     if iteration > 1:
         previous = (folder.parent / "cases.txt").read_text(encoding="utf8").splitlines()

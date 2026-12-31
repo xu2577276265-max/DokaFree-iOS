@@ -37,6 +37,29 @@ struct PhotoInsights: Equatable, Sendable {
     /// nil indicates that the corresponding request could not run.
     let tags: [String]?
     let text: String?
+    /// True only when a failed model self-check forced a pixel-based estimate.
+    /// The UI must never present this score or these features as Vision output.
+    var usesImageFeatures = false
+}
+
+enum VisionSelfCheck {
+    static func needsControl(_ labels: [PhotoLabel]) -> Bool {
+        let top = labels.prefix(3).map(\.confidence)
+        guard top.count == 3, let best = top.max(), let weakest = top.min() else { return false }
+        return best < 0.75 && best - weakest < 0.06
+    }
+
+    /// A tie or a low aesthetic score alone is not a reason to discard a result.
+    /// Compare against an unrelated control generated locally. The independent
+    /// score and the top labels *and* their confidence values must all agree.
+    static func repeatsControl(_ labels: [PhotoLabel], _ score: PhotoInsights.Aesthetics,
+                               control: [PhotoLabel], controlScore: PhotoInsights.Aesthetics) -> Bool {
+        guard case .score = score, score == controlScore,
+              labels.count >= 5, control.count >= 5 else { return false }
+        return zip(labels.prefix(5), control.prefix(5)).allSatisfy { pair in
+            pair.0.name == pair.1.name && abs(pair.0.confidence - pair.1.confidence) < 0.00001
+        }
+    }
 }
 
 struct PhotoLabel: Equatable, Sendable {
@@ -120,6 +143,7 @@ enum PhotoSceneClassifier {
         "fork": "叉子", "knife": "餐刀", "chopsticks": "筷子", "structure": "构筑物",
         "skyscraper": "高楼", "cloudy": "多云", "wood processed": "木材", "liquid": "液体",
         "person": "人物", "people": "人物", "human face": "人脸", "face": "人脸",
+        "adult": "人物", "art": "艺术品", "decoration": "装饰", "flag": "旗帜",
         "portrait": "人像", "selfie": "自拍", "hair": "头发", "glasses": "眼镜",
         "hat": "帽子", "clothing": "衣物", "baby": "婴儿", "child": "儿童",
         "food": "食物", "drink": "饮品", "beverage": "饮品", "bread": "面包",
