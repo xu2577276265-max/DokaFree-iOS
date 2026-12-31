@@ -2,7 +2,7 @@ name: Build Doka Free iOS IPA
 
 on:
   push:
-    branches: [main, feature/offline-photo-ai, verify/ios18, verify/ios26, verify/portrait]
+    branches: [main, feature/offline-photo-ai, verify/ios18, verify/ios26, verify/ios27, verify/portrait]
     paths:
       - 'DokaFree/**'
       - 'Tests/**'
@@ -15,7 +15,7 @@ on:
       runner:
         description: Free standard macOS runner
         type: choice
-        options: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+        options: [macos-15, macos-15-intel, macos-26, macos-26-intel, xcode-27]
         default: macos-15
       original:
         description: Verify upstream Swift sources before the AI build
@@ -33,7 +33,8 @@ jobs:
   build-and-test:
     if: github.event.repository.private == false
     runs-on: >-
-      ${{ ((inputs.runner == 'macos-26-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios26')) && 'macos-26-intel') ||
+      ${{ ((inputs.runner == 'xcode-27' || (github.event_name == 'push' && github.ref_name == 'verify/ios27')) && 'xcode-27') ||
+          ((inputs.runner == 'macos-26-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios26')) && 'macos-26-intel') ||
           ((inputs.runner == 'macos-26' || (github.event_name == 'push' && github.ref_name == 'verify/portrait')) && 'macos-26') ||
           ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && (github.ref_name == 'verify/ios18' || github.ref_name == 'feature/offline-photo-ai'))) && 'macos-15-intel') ||
           'macos-15' }}
@@ -44,14 +45,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Select the iOS 18 SDK for the compatibility build
-        if: startsWith(inputs.runner, 'macos-15') || (github.event_name == 'push' && github.ref_name != 'verify/ios26' && github.ref_name != 'verify/portrait')
+        if: startsWith(inputs.runner, 'macos-15') || (github.event_name == 'push' && github.ref_name != 'verify/ios26' && github.ref_name != 'verify/ios27' && github.ref_name != 'verify/portrait')
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"
-      - name: Target the iPhone 12 Pro Max display on the iOS 26 compatibility run
-        if: github.ref_name == 'verify/ios26'
+      - name: Select an iPhone 12 Pro Max on the requested iOS runtime
+        if: inputs.runner == 'xcode-27' || (github.event_name == 'push' && (github.ref_name == 'verify/ios26' || github.ref_name == 'verify/ios27'))
+        env:
+          IOS_VERSION: ${{ (inputs.runner == 'xcode-27' || github.ref_name == 'verify/ios27') && '27' || '26' }}
         run: |
-          echo "DOKA_IOS_MAJOR=26" >> "$GITHUB_ENV"
+          echo "DOKA_IOS_MAJOR=$IOS_VERSION" >> "$GITHUB_ENV"
           echo "DOKA_SIMULATOR_MODEL=iPhone 12 Pro Max" >> "$GITHUB_ENV"
       - name: Exercise an in-place update on the same temporary iPhone
         if: github.event_name == 'push' && github.ref_name == 'feature/offline-photo-ai'
@@ -133,13 +136,13 @@ jobs:
             build/verification/screens/*
           retention-days: 7
       - name: Repeat the full suite on the same build (2 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
+        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
         run: bash Scripts/test-simulator.sh run 2
       - name: Repeat the full suite on the same build (3 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
+        if: success() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
         run: bash Scripts/test-simulator.sh run 3
       - name: Preserve independent results for passes 2 and 3
-        if: always() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
+        if: always() && (github.ref_name == 'verify/portrait' || env.DOKA_SIMULATOR_MODEL == 'iPhone 12 Pro Max')
         uses: actions/upload-artifact@v6
         with:
           name: DokaFree-repeat-tests
