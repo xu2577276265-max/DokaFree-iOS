@@ -1,0 +1,144 @@
+// A camera chart on a neutral background simulates field of view and reframing.
+// Only the input pixels and the frame timestamps are controlled by this test.
+// Every observation, turn of the ring and print uses the camera implementation.
+import CoreImage
+import SwiftUI
+import UIKit
+import XCTest
+@testable import DokaFree
+
+@MainActor
+final class PortraitSequenceTests: XCTestCase {
+    private let size = CGSize(width: 768, height: 1024)
+    private let steps: [Double] = [0.5, 1, 1.5, 2, 2.5, 3]
+
+    private func frame(_ chart: UIImage?, zoom: Double = 1, pan: CGPoint = .zero) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(white: 0.22, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let factor = CGFloat(zoom)
+            let origin = CGPoint(x: size.width * (0.5 + pan.x), y: size.height * (0.5 + pan.y))
+            chart?.draw(in: CGRect(x: origin.x - 260 * factor, y: origin.y - 157 * factor,
+                                   width: 592 * factor, height: 592 * factor))
+        }
+    }
+
+    private func measure(_ image: UIImage, with analyzer: VisionAnalyzer) async throws -> CompositionState {
+        let pixels = CIImage(cgImage: try XCTUnwrap(image.cgImage))
+        let done = expectation(description: "Romy delivered the next frame")
+        var result: CompositionState?
+        analyzer.analyzeIfReady(ciImage: pixels, photographerId: "romy", framing: .half) { state in
+            result = state
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 45)
+        let observation = try XCTUnwrap(result)
+        print("Romy frame", observation.portraitFaceCount, observation.subject.x,
+              observation.subject.y, observation.portraitBox as Any, observation.cue)
+        return observation
+    }
+
+    func testReframeLockPrintAndLoseSubject() async throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let chart = try XCTUnwrap(UIImage(contentsOfFile: url.path))
+        let analyzer = VisionAnalyzer()
+        analyzer.startMotionUpdates()
+        defer { analyzer.stopMotionUpdates() }
+        let distant = frame(chart)
+        var planner = PortraitZoom()
+        var start = CompositionState.initial
+        var zoom: Double?
+        for i in 0..<3 {
+            if i > 0 { try await Task.sleep(nanoseconds: 250_000_000) }
+            start = try await measure(distant, with: analyzer)
+            XCTAssertEqual(start.portraitFaceCount, 1)
+            XCTAssertFalse(start.locked)
+            zoom = planner.next(start, framing: .half, current: 1, steps: steps, at: 0.25 * Double(i))
+            if i < 2 { XCTAssertNil(zoom) }
+        }
+        let chosen = try XCTUnwrap(zoom)
+        XCTAssertTrue(steps.contains(chosen) && chosen > 1 && chosen <= 2.5)
+        let enlarged = frame(chart, zoom: chosen)
+        analyzer.resetTracking()
+        let guide = try await measure(enlarged, with: analyzer)
+        let before = try XCTUnwrap(start.portraitBox)
+        let after = try XCTUnwrap(guide.portraitBox)
+        XCTAssertEqual(Double(after.height / before.height), chosen, accuracy: 0.28)
+        XCTAssertFalse(guide.locked)
+        let shift = CGPoint(x: guide.target.x - guide.subject.x, y: guide.target.y - guide.subject.y)
+        XCTAssertLessThan(shift.y, -0.06)
+        print("Romy zoom", chosen, "pan", shift)
+        let aligned = frame(chart, zoom: chosen, pan: shift)
+        analyzer.resetTracking()
+        var stability = PortraitStability()
+        var voice = PortraitVoice()
+        var ready = CompositionState.initial
+        for i in 0..<3 {
+            if i > 0 { try await Task.sleep(nanoseconds: 220_000_000) }
+            let detected = try await measure(aligned, with: analyzer)
+            let time = 2 + Double(i) * 0.22
+            XCTAssertTrue(detected.locked, detected.cue)
+            XCTAssertNil(planner.next(detected, framing: .half, current: chosen, steps: steps, at: time))
+            ready = stability.update(detected, at: time)
+            XCTAssertEqual(ready.locked, i == 2)
+            XCTAssertEqual(voice.prompt(ready, at: time), i == 2 ? ready.cue : nil)
+        }
+        XCTAssertEqual(ready.cue, "已对齐 · 按下快门")
+        let pipeline = FilmPipeline()
+        let film = AIPhotographer.byId("romy").defaultFilterId
+        let output = try XCTUnwrap(pipeline.grade(aligned, filterId: film, photographerId: "romy",
+                                                  exposureEV: 0, autoRetouch: true, portraitMetering: true))
+        XCTAssertEqual(output.size, aligned.size)
+        XCTAssertNotEqual(try XCTUnwrap(output.pngData()), try XCTUnwrap(aligned.pngData()))
+        try await Task.sleep(nanoseconds: 220_000_000)
+        let blank = try await measure(frame(nil), with: analyzer)
+        let lost = stability.update(blank, at: 2.66)
+        XCTAssertFalse(lost.hasSubject)
+        XCTAssertFalse(lost.locked)
+        XCTAssertEqual(lost.score, 0)
+        XCTAssertNil(voice.prompt(lost, at: 2.66))
+        XCTAssertNil(planner.next(lost, framing: .half, current: chosen, steps: steps, at: 2.66))
+        try attach([(distant, start, "1× · \(start.cue)"),
+                    (enlarged, guide, "\(chosen.formatted())× · \(guide.cue)"),
+                    (aligned, ready, ready.cue),
+                    (output, nil, "成片 · Doka 人像")])
+        print("Romy sequence passed: zoom, reframe, green, voice cue, print, release")
+    }
+
+    private func attach(_ stages: [(UIImage, CompositionState?, String)]) throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        var panes = [UIImage]()
+        for (image, state, _) in stages {
+            let panel = Image(uiImage: image).resizable().frame(width: 330, height: 440)
+                .overlay {
+                    if let state { AROverlayView(state: state, showGrid: true, showAR: true) }
+                }
+            let renderer = ImageRenderer(content: panel)
+            renderer.scale = 2
+            panes.append(try XCTUnwrap(renderer.uiImage))
+        }
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: 1392, height: 1992), format: format).image { ctx in
+            UIColor(white: 0.06, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1392, height: 1992))
+            let headline = "Romy  /  模拟器样片 · 变焦与对齐"
+            (headline as NSString).draw(at: CGPoint(x: 24, y: 19), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white])
+            for (index, image) in panes.enumerated() {
+                let x = 24 + 684 * (index % 2)
+                let y = 78 + 958 * (index / 2)
+                image.draw(in: CGRect(x: x, y: y, width: 660, height: 880))
+                (stages[index].2 as NSString).draw(at: CGPoint(x: x, y: y + 894), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 29, weight: .medium), .foregroundColor: UIColor.white])
+            }
+        }
+        let attachment = XCTAttachment(data: try XCTUnwrap(sheet.pngData()), uniformTypeIdentifier: "public.png")
+        attachment.lifetime = .keepAlways
+        attachment.name = "21-romy-sequence"
+        add(attachment)
+    }
+}

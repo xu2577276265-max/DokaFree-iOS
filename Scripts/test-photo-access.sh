@@ -17,7 +17,9 @@ xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$work/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
 xcrun simctl launch "$device" "$bundle"
-sleep 6
+# Let a freshly created simulator complete the first SwiftUI launch and
+# initialize the accessibility service before starting the UI test runner.
+sleep 25
 xcrun simctl terminate "$device" "$bundle"
 args=(-project DokaFree.xcodeproj -scheme DokaFree -configuration Debug
       -destination "id=$device" -derivedDataPath "$work/derived" -parallel-testing-enabled NO)
@@ -36,6 +38,18 @@ for round in 1 2 3; do
         status=0
         xcodebuild "${args[@]}" "${checks[@]}" -resultBundlePath "$result" test-without-building \
             2>&1 | tee "$prefix.log" || status=$?
+        # The Intel simulator can fail before XCTest even creates a test
+        # session. Preserve that failure and retry initialization only when
+        # no test case has begun. Never retry a failed assertion or a write.
+        if [[ "$status" != 0 ]] && grep -Fq 'Timed out while loading Accessibility.' "$prefix.log" &&
+            ! grep -Fq "Test Case '" "$prefix.log"; then
+            cp "$prefix.log" "$prefix.accessibility-startup.log"
+            echo "::warning::Accessibility was not ready before test discovery. Retrying startup once."
+            result="$work/photos-$round-$access-relaunch.xcresult"
+            status=0
+            xcodebuild "${args[@]}" "${checks[@]}" -resultBundlePath "$result" test-without-building \
+                2>&1 | tee "$prefix.log" || status=$?
+        fi
         xcrun xcresulttool get test-results summary --path "$result" >"$prefix.json"
         xcrun xcresulttool export attachments --path "$result" --output-path "$work/screens-$round-$access"
         python3 Scripts/export-screens.py "$work/screens-$round-$access" "$prefix"
