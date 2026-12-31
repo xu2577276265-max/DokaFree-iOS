@@ -342,15 +342,25 @@ struct ContentView: View {
             }
             if camera.availableZoomSteps.count > 1 {
                 HStack(spacing: 2) {
+                    if portrait && camera.showAR {
+                        Button(camera.autoPortraitZoom ? "自动" : "手动") {
+                            camera.autoPortraitZoom.toggle()
+                            camera.savePrefs()
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(camera.autoPortraitZoom ? accent : .white)
+                        .frame(width: 38, height: 34)
+                        .accessibilityLabel(camera.autoPortraitZoom ? "关闭自动变焦" : "开启自动变焦")
+                    }
                     ForEach(camera.availableZoomSteps, id: \.self) { factor in
                         let active = abs(camera.zoomDisplayFactor - factor) < 0.05
                         Button {
                             camera.applyZoom(factor)
                         } label: {
-                            Text(factor == 0.5 ? "0.5×" : "\(Int(factor))×")
+                            Text(factor.rounded() == factor ? "\(Int(factor))×" : "\(factor)×")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(active ? accent : .white)
-                                .frame(width: 40, height: 34)
+                                .frame(minWidth: 30, maxWidth: 38, minHeight: 34)
                                 .background(active ? Color.white.opacity(0.16) : .clear, in: Capsule())
                                 .overlay(alignment: .topTrailing) {
                                     if camera.showAR && state.hasSubject && state.recommendedZoom == factor {
@@ -591,12 +601,16 @@ struct SettingsSheetView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Romy 人像引导") {
+                    Toggle("自动变焦", isOn: $camera.autoPortraitZoom)
+                        .accessibilityIdentifier("portrait.autoZoom")
+                    Toggle("语音提示", isOn: $camera.spokenGuidance)
+                        .accessibilityIdentifier("portrait.voice")
                     Picker("取景方式", selection: $camera.portraitFraming) {
                         ForEach(PortraitFraming.allCases, id: \.self) { mode in
                             Text(mode.rawValue).tag(mode)
                         }
                     }
-                    Text("选 Romy 并打开 AR 构图，按画面提示移动。圆圈变绿后按快门。拍全身时请让双脚入镜。")
+                    Text("打开 AR 构图后，Romy 会跟随单人调整倍率。点倍率改为手动，点「手动」恢复自动。圆圈变绿后按快门。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("取景与交互") {
@@ -610,6 +624,8 @@ struct SettingsSheetView: View {
                 }
             }
             .onChange(of: camera.autoRetouch) { _ in camera.savePrefs() }
+            .onChange(of: camera.autoPortraitZoom) { _ in camera.savePrefs() }
+            .onChange(of: camera.spokenGuidance) { _ in camera.savePrefs() }
             .onChange(of: camera.showGrid) { _ in camera.savePrefs() }
             .onChange(of: camera.enableHaptics) { _ in camera.savePrefs() }
             .navigationTitle("拍照设置")

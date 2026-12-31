@@ -2,7 +2,7 @@ name: Build Doka Free iOS IPA
 
 on:
   push:
-    branches: [main, feature/offline-photo-ai, verify/ios18, verify/ios26]
+    branches: [main, feature/offline-photo-ai, verify/ios18, verify/ios26, verify/portrait]
     paths:
       - 'DokaFree/**'
       - 'Tests/**'
@@ -34,7 +34,7 @@ jobs:
     if: github.event.repository.private == false
     runs-on: >-
       ${{ ((inputs.runner == 'macos-26-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios26')) && 'macos-26-intel') ||
-          (inputs.runner == 'macos-26' && 'macos-26') ||
+          ((inputs.runner == 'macos-26' || (github.event_name == 'push' && github.ref_name == 'verify/portrait')) && 'macos-26') ||
           ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios18')) && 'macos-15-intel') ||
           'macos-15' }}
     timeout-minutes: 75
@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Select the iOS 18 SDK for the compatibility build
-        if: startsWith(inputs.runner, 'macos-15') || (github.event_name == 'push' && github.ref_name != 'verify/ios26')
+        if: startsWith(inputs.runner, 'macos-15') || (github.event_name == 'push' && github.ref_name != 'verify/ios26' && github.ref_name != 'verify/portrait')
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"
@@ -69,6 +69,7 @@ jobs:
       - name: Generate the AI project and run the composition checks
         run: |
           mkdir -p build/verification
+          git rev-parse HEAD:DokaFree HEAD:Tests HEAD:UITests HEAD:project.yml | tee build/verification/source-trees.txt
           xcodebuild -version | tee build/verification/xcode.txt
           xcodegen generate --spec project.yml
           plutil -lint DokaFree/Info.plist

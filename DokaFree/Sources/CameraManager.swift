@@ -68,6 +68,12 @@ final class CameraManager: NSObject, ObservableObject {
     }
     @Published var showGrid = true
     @Published var autoRetouch = true
+    @Published var autoPortraitZoom = true {
+        didSet { zoomPlan = PortraitZoom() }
+    }
+    @Published var spokenGuidance = false {
+        didSet { stopSpeaking() }
+    }
     @Published var enableHaptics = true
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
     @Published var composition: CompositionState = .initial
@@ -95,6 +101,11 @@ final class CameraManager: NSObject, ObservableObject {
     private var wasLocked = false
     private var lastHaptic = -Double.infinity
     private var stability = PortraitStability()
+    private var zoomPlan = PortraitZoom()
+    private var zoomSettlesAt = 0.0
+    private var frontCamera = false
+    private var voicePlan = PortraitVoice()
+    private var speaker: AVSpeechSynthesizer?
     private let lockHaptic = UIImpactFeedbackGenerator(style: .light)
     private let shutterHaptic = UIImpactFeedbackGenerator(style: .medium)
     private var toastID = UUID()
@@ -141,6 +152,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     private struct Preview: Equatable {
         let generation: Int
+        let frontCamera: Bool
         let ratio: AspectRatioMode
         let filterId: String
         let photographerId: String
@@ -161,7 +173,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func updatePreview() {
-        let options = isReady ? Preview(generation: generation, ratio: aspectRatio,
+        let options = isReady ? Preview(generation: generation, frontCamera: frontCamera, ratio: aspectRatio,
                                         filterId: selectedFilterId, photographerId: selectedPhotographerId,
                                         exposureEV: exposureEV, showAR: showAR,
                                         framing: portraitFraming) : nil
@@ -172,6 +184,8 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func resetComposition() {
+        zoomPlan = PortraitZoom()
+        stopSpeaking()
         wasLocked = false
         stability = PortraitStability()
         if isReady { analyzer.resetTracking() }
@@ -184,6 +198,8 @@ final class CameraManager: NSObject, ObservableObject {
         if let saved = d.string(forKey: "doka_portrait_framing"),
            let framing = PortraitFraming(rawValue: saved) { portraitFraming = framing }
         autoRetouch = d.object(forKey: "doka_auto_retouch") as? Bool ?? true
+        autoPortraitZoom = d.object(forKey: "doka_auto_zoom") as? Bool ?? true
+        spokenGuidance = d.bool(forKey: "doka_voice")
         showGrid = d.object(forKey: "doka_grid") as? Bool ?? true
         enableHaptics = d.object(forKey: "doka_haptics") as? Bool ?? true
         lockHaptic.prepare()
@@ -199,6 +215,8 @@ final class CameraManager: NSObject, ObservableObject {
     func savePrefs() {
         let d = UserDefaults.standard
         d.set(autoRetouch, forKey: "doka_auto_retouch")
+        d.set(autoPortraitZoom, forKey: "doka_auto_zoom")
+        d.set(spokenGuidance, forKey: "doka_voice")
         d.set(showGrid, forKey: "doka_grid")
         d.set(enableHaptics, forKey: "doka_haptics")
     }
@@ -295,7 +313,8 @@ final class CameraManager: NSObject, ObservableObject {
                 }
                 return
             }
-            let steps = [0.5, 1.0, 2.0, 3.0].filter { step in
+            let isFront = device.position == .front
+            let steps = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0].filter { step in
                 let factor = CGFloat(step) * self.wideReferenceZoom
                 return factor >= device.minAvailableVideoZoomFactor && factor <= device.maxAvailableVideoZoomFactor
             }
@@ -312,6 +331,7 @@ final class CameraManager: NSObject, ObservableObject {
                     return
                 }
                 self.availableZoomSteps = steps
+                self.frontCamera = isFront
                 self.zoomDisplayFactor = actual
                 self.isReady = true
                 self.updatePreview()
@@ -417,8 +437,15 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func applyZoom(_ displayFactor: Double) {
+    func applyZoom(_ displayFactor: Double, automatic: Bool = false) {
         guard isReady, !isProcessing, availableZoomSteps.contains(displayFactor) else { return }
+        if !automatic && showAR && selectedPhotographerId == "romy" && autoPortraitZoom {
+            autoPortraitZoom = false
+            savePrefs()
+            showToast("手动变焦 · 点倍率旁的「手动」恢复自动")
+        }
+        zoomSettlesAt = ProcessInfo.processInfo.systemUptime + 0.85
+        resetComposition()
         let token = generation
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice,
@@ -427,6 +454,22 @@ final class CameraManager: NSObject, ObservableObject {
                 if token == self.generation { self.zoomDisplayFactor = displayFactor }
             }
         }
+    }
+
+    private func stopSpeaking() {
+        voicePlan = PortraitVoice()
+        speaker?.stopSpeaking(at: .immediate)
+    }
+
+    private func guideByVoice(_ state: CompositionState, at now: TimeInterval) {
+        guard spokenGuidance, !isProcessing else { return }
+        if speaker == nil { speaker = AVSpeechSynthesizer() }
+        guard let speaker, !speaker.isSpeaking,
+              let cue = voicePlan.prompt(state, at: now),
+              let voice = AVSpeechSynthesisVoice(language: "zh-CN") else { return }
+        let speech = AVSpeechUtterance(string: cue)
+        speech.voice = voice
+        speaker.speak(speech)
     }
 
     func focus(at normalizedPoint: CGPoint) {
@@ -464,6 +507,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     func capturePhoto() {
         guard isReady, !isProcessing, !isSaving else { return }
+        stopSpeaking()
         toastMessage = nil
         isProcessing = true
         let hasSubject = composition.hasSubject
@@ -640,13 +684,23 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard current, options.showAR else { return }
 
         analyzer.analyzeIfReady(ciImage: cropped, photographerId: options.photographerId,
-                                framing: options.framing) { [weak self] observation in
+                                framing: options.framing, frontCamera: options.frontCamera) { [weak self] observation in
             guard let self, self.isReady, self.showAR, self.generation == options.generation,
                   self.portraitFraming == options.framing,
                   self.selectedPhotographerId == options.photographerId, self.aspectRatio == options.ratio else { return }
             let now = ProcessInfo.processInfo.systemUptime
+            guard now >= self.zoomSettlesAt else { return }
+            if options.photographerId == "romy", self.autoPortraitZoom,
+               !self.isProcessing, !self.isSaving,
+               let step = self.zoomPlan.next(observation, framing: options.framing,
+                                             current: self.zoomDisplayFactor,
+                                             steps: self.availableZoomSteps, at: now) {
+                self.applyZoom(step, automatic: true)
+                return
+            }
             let state = options.photographerId == "romy"
                 ? self.stability.update(observation, at: now) : observation
+            if options.photographerId == "romy" { self.guideByVoice(state, at: now) }
             if state.locked && !self.wasLocked && self.enableHaptics && now - self.lastHaptic > 1 {
                 self.lockHaptic.impactOccurred()
                 self.lastHaptic = now

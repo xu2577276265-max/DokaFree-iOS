@@ -29,6 +29,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         let photographerId: String
         let framing: PortraitFraming
         let sensorRoll: Double?
+        let elevation: Double?
         let completion: (CompositionState) -> Void
     }
 
@@ -80,6 +81,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         ciImage: CIImage,
         photographerId: String,
         framing: PortraitFraming = .half,
+        frontCamera: Bool = false,
         completion: @escaping (CompositionState) -> Void
     ) {
         let accepted = gate.withLock { () -> Frame? in
@@ -89,9 +91,11 @@ final class VisionAnalyzer: @unchecked Sendable {
             let interval = photographerId == "romy" ? (framing == .full ? 230 : 155) : 100
             nextAnalysis = now + .milliseconds(interval)
             // Pull only when a frame is accepted. No per-sample main-queue callbacks.
-            let roll = motionManager.deviceMotion.flatMap { Self.roll(from: $0.gravity) }
+            let gravity = motionManager.deviceMotion?.gravity
+            let roll = gravity.flatMap { Self.roll(from: $0) }
+            let elevation = gravity.map { asin(max(-1, min(1, $0.z))) * (frontCamera ? -180 : 180) / Double.pi }
             return Frame(session: session, image: ciImage, photographerId: photographerId, framing: framing,
-                         sensorRoll: roll, completion: completion)
+                         sensorRoll: roll, elevation: elevation, completion: completion)
         }
         guard let frame = accepted else { return }
 
@@ -176,7 +180,8 @@ final class VisionAnalyzer: @unchecked Sendable {
             let tilt = tracking.tilt.map { $0 + (roll - $0) * 0.42 } ?? roll
             tracking.tilt = tilt
             var result = PortraitGuide.evaluate(faces: measurements.faces, body: measurements.body,
-                                                framing: frame.framing, tiltDeg: tilt)
+                                                framing: frame.framing, tiltDeg: tilt,
+                                                elevationDeg: frame.elevation)
             if result.hasSubject {
                 let point = result.subject
                 if let previous = tracking.subject, tracking.faceCount == result.portraitFaceCount,

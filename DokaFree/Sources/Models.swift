@@ -255,6 +255,7 @@ public struct CompositionState: Equatable, Sendable {
     public var portraitFaceCount: Int = 0
     public var portraitTracksEyes: Bool = false
     public var portraitBox: CGRect? = nil
+    public var portraitFeetVisible = false
 
     public static let initial = CompositionState(
         scene: .still,

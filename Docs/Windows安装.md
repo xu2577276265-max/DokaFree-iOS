@@ -4,7 +4,7 @@
 
 ## 1. 拿到安装包
 
-如果已经收到本地安装包，先用 `01-Original.ipa` 验证原版，再用 `02-DokaFree-AI.ipa` 使用 AI 功能。两个版本沿用同一应用标识，换装前请先将需要的照片保存到系统相册。
+要使用人像引导和 AI 调色，直接选 `02-DokaFree-AI.ipa`。`01-Original.ipa` 仅供原版对照。两个版本沿用同一应用标识，换装前请先将需要的照片保存到系统相册。
 
 也可以登录 GitHub，打开 [Actions 构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions)，在对应版本的 **Artifacts** 下载 `DokaFree-original`（原版）或 `DokaFree-iOS-IPA`（AI 版）。解压外层 ZIP，保留内部的 `DokaFree-unsigned.ipa`。两份构建文件同名，请分开放置。
 

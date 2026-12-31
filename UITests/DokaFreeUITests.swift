@@ -169,6 +169,14 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["camera.person.romy"].isSelected)
         XCTAssertTrue(app.buttons["camera.film.doka_portrait"].isSelected)
         snapshot("08-camera-controls")
+        app.buttons["相机设置"].tap()
+        let autoZoom = app.switches.matching(identifier: "portrait.autoZoom").firstMatch
+        let voice = app.switches.matching(identifier: "portrait.voice").firstMatch
+        XCTAssertTrue(autoZoom.waitForExistence(timeout: 8))
+        XCTAssertTrue(voice.exists)
+        snapshot("18-portrait-settings")
+        app.buttons.matching(identifier: "完成").firstMatch.tap()
+        XCTAssertTrue(guidance.waitForExistence(timeout: 8))
         guidance.tap()
         XCTAssertEqual(guidance.value as? String, "关闭")
         guidance.tap()

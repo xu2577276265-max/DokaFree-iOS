@@ -25,7 +25,7 @@ enum PortraitGuide {
     private static let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     static func evaluate(faces: [PortraitFace], body: PortraitBody?,
-                         framing: PortraitFraming, tiltDeg: Double) -> CompositionState {
+                         framing: PortraitFraming, tiltDeg: Double, elevationDeg: Double? = nil) -> CompositionState {
         var state = CompositionState.initial
         state.scene = .portrait
         state.tiltDeg = tiltDeg.isFinite ? min(180, max(-180, tiltDeg)) : 0
@@ -40,6 +40,7 @@ enum PortraitGuide {
         let pose = body.flatMap { usable($0.box) ? $0 : nil }
         state.portraitFaceCount = subjects.count
         let full = framing == .full
+        state.portraitFeetVisible = full && pose?.hasBothAnkles == true
         guard !subjects.isEmpty || (full && pose != nil) else {
             state.target = NormalizedPoint(x: 0.5, y: full ? 0.5 : 0.30)
             state.cue = full ? "请让人物从头到脚入镜" : "请让人脸进入画面"
@@ -106,6 +107,8 @@ enum PortraitGuide {
             state.cue = group ? "拉近一点，突出合影" : "拉近一点，突出人物"
         } else if !state.levelOk {
             state.cue = "调平手机，对齐水平线"
+        } else if let elevationDeg, elevationDeg.isFinite, abs(elevationDeg) > (full ? 12 : 20) {
+            state.cue = elevationDeg > 0 ? "抬高机位，减少仰拍" : "放低机位，减少俯拍"
         } else if distance > 0.055 {
             let direction = abs(dx) >= abs(dy) ? (dx > 0 ? "右" : "左") : (dy > 0 ? "下" : "上")
             state.cue = "\(name)向\(direction)对齐圆圈"
@@ -139,5 +142,84 @@ enum PortraitGuide {
         let weight = min(1, max(0, (abs(x - 0.5) - 0.065) / 0.05))
         let offset = min(1.0 / 6, max(0, (0.88 - width) * 0.5))
         return 0.5 + (x < 0.5 ? -1 : 1) * offset * weight
+    }
+}
+
+/// React to sustained changes in framing, never to an isolated detection.
+/// All inputs are relative to the visible crop; no capture session is needed.
+struct PortraitZoom {
+    private var requested: Double?
+    private var since = 0.0
+    private var last = -Double.infinity
+    private var anchor = CGPoint.zero
+    private var count = 0
+
+    mutating func next(_ state: CompositionState, framing: PortraitFraming,
+                       current: Double, steps: [Double], at now: TimeInterval) -> Double? {
+        guard state.hasSubject, state.portraitFaceCount == 1, let box = state.portraitBox,
+              box.height > 0, box.width > 0, current > 0, current.isFinite,
+              abs(state.tiltDeg) < 12 else { self = PortraitZoom(); return nil }
+        let full = framing == .full
+        let ideal: Double = full ? 0.72 : framing == .half ? 0.235 : 0.415
+        let height = Double(box.height)
+        let missingFeet = full && !state.portraitFeetVisible
+        let margin = full ? 0.018 : height * 0.22
+        // Project the face, headroom and feet into the proposed centre crop.
+        // Only enlarge when that crop has enough space on all four sides.
+        let safe = steps.filter { step in
+            guard step >= 1, step <= 2.5 else { return false }
+            if step <= current { return true }
+            let scale = step / current
+            return !missingFeet &&
+                (Double(box.minY) - margin - 0.5) * scale >= -0.46 &&
+                (Double(box.maxY) - 0.5) * scale <= (full ? 0.41 : 0.45) &&
+                max(0.5 - Double(box.minX), Double(box.maxX) - 0.5) * scale <= 0.44
+        }
+        let candidate: Double?
+        if missingFeet {
+            candidate = safe.min()
+        } else {
+            func error(_ step: Double) -> Double { abs(height * step / current - ideal) }
+            candidate = safe.min { error($0) < error($1) }.flatMap { step in
+                guard error(current) - error(step) > ideal * 0.10,
+                      error(current) > ideal * 0.20 else { return nil }
+                return step
+            }
+        }
+        guard let candidate, candidate != current else { self = PortraitZoom(); return nil }
+        let center = CGPoint(x: box.midX, y: box.midY)
+        if candidate != requested || now < last || now - last > 0.8 ||
+            hypot(center.x - anchor.x, center.y - anchor.y) > 0.055 {
+            requested = candidate
+            since = now
+            count = 0
+            anchor = center
+        }
+        count += 1
+        last = now
+        guard count >= 3, now - since >= (missingFeet ? 0.9 : 0.45) else { return nil }
+        self = PortraitZoom()
+        return candidate
+    }
+}
+
+struct PortraitVoice {
+    private var previous = ""
+    private var firstSeen = 0.0
+    private var spoken = ""
+    private var lastSpoken = -Double.infinity
+
+    mutating func prompt(_ state: CompositionState, at now: TimeInterval) -> String? {
+        guard state.hasSubject else { previous = ""; return nil }
+        if previous != state.cue {
+            previous = state.cue
+            firstSeen = now
+        }
+        guard state.locked || now - firstSeen >= 0.65,
+              now - lastSpoken >= (state.locked ? 1.5 : 3.5),
+              state.cue != spoken || (!state.locked && now - lastSpoken >= 12) else { return nil }
+        spoken = state.cue
+        lastSpoken = now
+        return state.cue
     }
 }

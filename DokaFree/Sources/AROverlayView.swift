@@ -121,11 +121,16 @@ struct AROverlayView: View {
                 }
 
                 let ringRect = CGRect(x: tx - radius, y: ty - radius, width: radius * 2, height: radius * 2)
-                ctx.stroke(
-                    Path(ellipseIn: ringRect),
-                    with: .color(state.locked ? emerald : .white.opacity(0.86)),
-                    lineWidth: state.locked ? 2.6 : 1.8
-                )
+                let ring = Path(ellipseIn: ringRect)
+                ctx.stroke(ring, with: .color(.black.opacity(0.28)), lineWidth: 4.5)
+                if state.portraitBox != nil && !state.locked {
+                    let colors = Gradient(colors: [amber, .pink, .cyan, amber])
+                    ctx.stroke(ring, with: .conicGradient(colors, center: CGPoint(x: tx, y: ty)),
+                               lineWidth: 2.6)
+                } else {
+                    ctx.stroke(ring, with: .color(state.locked ? emerald : .white.opacity(0.86)),
+                               lineWidth: state.locked ? 2.6 : 1.8)
+                }
 
                 var cross = Path()
                 let tick: CGFloat = 5

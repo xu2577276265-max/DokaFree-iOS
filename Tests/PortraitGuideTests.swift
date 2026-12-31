@@ -3,6 +3,49 @@ import XCTest
 @testable import DokaFree
 
 final class PortraitGuideTests: XCTestCase {
+    func testAutoZoomWaitsForStableSinglePersonAndReservesHeadroom() {
+        let steps = [0.5, 1, 1.5, 2, 2.5, 3]
+        var plan = PortraitZoom()
+        let centered = guide([face(0.5, 0.44, height: 0.12)])
+        for time in [0.0, 0.17, 0.34] {
+            XCTAssertNil(plan.next(centered, framing: .half, current: 1, steps: steps, at: time))
+        }
+        XCTAssertEqual(plan.next(centered, framing: .half, current: 1, steps: steps, at: 0.51), 2)
+        for state in [guide([]), guide([face(0.5, 0.1, height: 0.12)]),
+                      guide([face(0.4, 0.44, height: 0.12), face(0.6, 0.44, height: 0.12)]),
+                      guide([face()])] {
+            for time in [1.0, 1.2, 1.5, 2.0] {
+                XCTAssertNil(plan.next(state, framing: .half, current: 1, steps: steps, at: time))
+            }
+        }
+    }
+
+    func testFullLengthZoomBacksOffAndNeverInventsAMissingLens() {
+        let cropped = guide([face()], .full)
+        var plan = PortraitZoom()
+        for time in [0.0, 0.3, 0.6] {
+            XCTAssertNil(plan.next(cropped, framing: .full, current: 2, steps: [1, 2], at: time))
+        }
+        XCTAssertEqual(plan.next(cropped, framing: .full, current: 2, steps: [1, 2], at: 1), 1)
+        for time in [2.0, 2.4, 2.8, 3.2] {
+            XCTAssertNil(plan.next(cropped, framing: .full, current: 2, steps: [2], at: time))
+        }
+    }
+
+    func testVoiceWaitsAndPitchGuidanceDoesNotLock() {
+        var voice = PortraitVoice()
+        let high = PortraitGuide.evaluate(faces: [face()], body: nil, framing: .half,
+                                          tiltDeg: 0, elevationDeg: -26)
+        XCTAssertFalse(high.locked)
+        XCTAssertTrue(high.cue.contains("放低"))
+        XCTAssertNil(voice.prompt(high, at: 0))
+        XCTAssertEqual(voice.prompt(high, at: 0.8), high.cue)
+        XCTAssertNil(voice.prompt(high, at: 6))
+        let ready = guide([face()])
+        XCTAssertEqual(voice.prompt(ready, at: 7), ready.cue)
+        XCTAssertNil(voice.prompt(ready, at: 22))
+        XCTAssertNil(voice.prompt(guide([]), at: 23))
+    }
     private func face(_ x: Double = 0.50, _ y: Double = 0.28, height: Double = 0.24) -> PortraitFace {
         let width = height * 0.85
         let box = CGRect(x: CGFloat(x - width / 2), y: CGFloat(y - height * 0.4),
