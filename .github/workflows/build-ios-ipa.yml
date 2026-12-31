@@ -35,7 +35,7 @@ jobs:
     runs-on: >-
       ${{ ((inputs.runner == 'macos-26-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios26')) && 'macos-26-intel') ||
           ((inputs.runner == 'macos-26' || (github.event_name == 'push' && github.ref_name == 'verify/portrait')) && 'macos-26') ||
-          ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && github.ref_name == 'verify/ios18')) && 'macos-15-intel') ||
+          ((inputs.runner == 'macos-15-intel' || (github.event_name == 'push' && (github.ref_name == 'verify/ios18' || github.ref_name == 'feature/offline-photo-ai'))) && 'macos-15-intel') ||
           'macos-15' }}
     timeout-minutes: 75
     steps:
@@ -52,6 +52,11 @@ jobs:
         if: github.ref_name == 'verify/ios26'
         run: |
           echo "DOKA_IOS_MAJOR=26" >> "$GITHUB_ENV"
+          echo "DOKA_SIMULATOR_MODEL=iPhone 12 Pro Max" >> "$GITHUB_ENV"
+      - name: Exercise an in-place update on the same temporary iPhone
+        if: github.event_name == 'push' && github.ref_name == 'feature/offline-photo-ai'
+        run: |
+          echo "DOKA_VERIFY_UPDATE=1" >> "$GITHUB_ENV"
           echo "DOKA_SIMULATOR_MODEL=iPhone 12 Pro Max" >> "$GITHUB_ENV"
       - name: Prepare Xcode
         run: |
@@ -128,13 +133,13 @@ jobs:
             build/verification/screens/*
           retention-days: 7
       - name: Repeat the full suite on the same build (2 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
+        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
         run: bash Scripts/test-simulator.sh run 2
       - name: Repeat the full suite on the same build (3 of 3)
-        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
+        if: success() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
         run: bash Scripts/test-simulator.sh run 3
       - name: Preserve independent results for passes 2 and 3
-        if: always() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26')
+        if: always() && (github.ref_name == 'verify/portrait' || github.ref_name == 'verify/ios26' || env.DOKA_VERIFY_UPDATE == '1')
         uses: actions/upload-artifact@v6
         with:
           name: DokaFree-repeat-tests

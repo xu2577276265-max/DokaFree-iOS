@@ -44,6 +44,9 @@ if [[ "$pass" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
     # XCUIApplication timeout installing SwiftUI frameworks and font caches.
     app="$work/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
     xcrun simctl install "$device" "$app"
+    if [[ "${DOKA_VERIFY_UPDATE:-0}" == 1 ]]; then
+        python3 Scripts/check-update.py "$device" after "$app" "$work/update.json" | tee "$out/after-update.txt"
+    fi
     xcrun simctl launch "$device" com.dokafree.camera
     sleep 6
     xcrun simctl terminate "$device" com.dokafree.camera

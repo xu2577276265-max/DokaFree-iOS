@@ -9,7 +9,13 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$checkout"
 test -d DokaFree.xcodeproj
-udid="$(python3 "$root/Scripts/choose-simulator.py")"
+if [[ "${DOKA_VERIFY_UPDATE:-0}" == 1 ]]; then
+    [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
+    work="$(cat "$root/build/verification/test-work")"
+    udid="$(cat "$work/udid")"
+else
+    udid="$(python3 "$root/Scripts/choose-simulator.py")"
+fi
 xcodebuild -quiet -project DokaFree.xcodeproj -scheme DokaFree -configuration Debug \
     -destination "id=$udid" -derivedDataPath "$checkout/derived" \
     SWIFT_VERSION=5.0 build
@@ -24,6 +30,12 @@ if [[ "${DOKA_VERIFY_ORIGINAL_FEATURES:-0}" != 1 ]]; then
     sleep 25
     xcrun simctl spawn "$udid" launchctl list | grep com.dokafree.camera
     xcrun simctl io "$udid" screenshot "$out/00-original-simulator.png"
+    if [[ "${DOKA_VERIFY_UPDATE:-0}" == 1 ]]; then
+        xcrun simctl terminate "$udid" com.dokafree.camera
+        python3 "$root/Scripts/check-update.py" "$udid" before \
+            "$checkout/derived/Build/Products/Debug-iphonesimulator/DokaFree.app" \
+            "$work/update.json" | tee "$root/build/verification/before-update.txt"
+    fi
 fi
 
 # The two archives above contain no test harness. Add the tests only to
