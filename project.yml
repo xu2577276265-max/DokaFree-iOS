@@ -8,8 +8,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.2.1"
+    CURRENT_PROJECT_VERSION: "4"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
 targets:
@@ -38,6 +38,8 @@ targets:
           - CompositionCoreTest.swift
       - path: UITests/coffee.png
       - path: UITests/portrait.png
+      - path: UITests/landscape.jpg
+      - path: UITests/night.jpg
     dependencies:
       - target: DokaFree
     settings:

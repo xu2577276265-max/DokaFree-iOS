@@ -211,10 +211,17 @@ final class DokaFreeUITests: XCTestCase {
         let picker = app.buttons["studio.films"]
         if picker.waitForExistence(timeout: 5) {
             picker.tap()
-            let natural = app.buttons["原图直出"]
+            let natural = app.buttons.matching(NSPredicate(
+                format: "label == %@ AND identifier != %@", "原图直出", "camera.film.natural"
+            )).firstMatch
             XCTAssertTrue(natural.waitForExistence(timeout: 5))
             snapshot("04-film-menu")
-            if natural.exists { natural.tap() }
+            if natural.exists {
+                natural.tap()
+                let restored = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "label CONTAINS %@", "原图直出"), object: picker)
+                XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed)
+            }
         } else {
             XCTFail("Cannot reach the film menu")
         }

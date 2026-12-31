@@ -84,9 +84,12 @@ enum PortraitVision {
         _ pose: VNHumanBodyPoseObservation, primary: CGRect?
     ) -> (body: PortraitBody, rank: CGFloat)? {
         guard let points = try? pose.recognizedPoints(.all) else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+        print("Pose joints", points.map { ($0.key.rawValue, $0.value.confidence, $0.value.location) })
+        #endif
         var joints: [Joint: CGPoint] = [:]
         for (name, point) in points {
-            let threshold: Float = name == .leftAnkle || name == .rightAnkle ? 0.4 : 0.3
+            let threshold: Float = 0.3
             let xy = point.location
             guard point.confidence >= threshold, (0...1).contains(xy.x), (0...1).contains(xy.y) else { continue }
             joints[name] = CGPoint(x: xy.x, y: 1 - xy.y)
@@ -94,7 +97,16 @@ enum PortraitVision {
         let torso: [Joint] = [.neck, .leftShoulder, .rightShoulder, .root, .leftHip, .rightHip]
         guard joints.count >= 4, torso.compactMap({ joints[$0] }).count >= 2 else { return nil }
         let head: [Joint] = [.nose, .leftEye, .rightEye, .leftEar, .rightEar]
-        guard let anchor = center(of: head.compactMap { joints[$0] }) else { return nil }
+        let anchor: CGPoint
+        if let detected = center(of: head.compactMap { joints[$0] }) {
+            anchor = detected
+        } else if let primary, let neck = joints[.neck],
+                  abs(neck.x - primary.midX) <= primary.width * 0.8,
+                  neck.y >= primary.midY, neck.y <= primary.maxY + primary.height {
+            // A small or turned face can lose all pose landmarks. Associate
+            // only a neck directly under the independently detected face.
+            anchor = CGPoint(x: primary.midX, y: primary.midY)
+        } else { return nil }
 
         var minX = anchor.x, maxX = anchor.x, minY = anchor.y, maxY = anchor.y
         for point in joints.values {
@@ -117,7 +129,15 @@ enum PortraitVision {
         } else {
             rank = box.height - 0.35 * abs(box.midX - 0.5)
         }
-        let hasBothAnkles = joints[.leftAnkle] != nil && joints[.rightAnkle] != nil
+        func ankleVisible(_ ankle: Joint, knee: Joint) -> Bool {
+            guard let point = joints[ankle], let detection = points[ankle] else { return false }
+            if detection.confidence >= 0.4 { return true }
+            guard let bend = joints[knee] else { return false }
+            let drop = (point.y - bend.y) / box.height
+            return (0.08...0.42).contains(drop) && abs(point.x - bend.x) < box.width * 0.65
+        }
+        let hasBothAnkles = ankleVisible(.leftAnkle, knee: .leftKnee)
+            && ankleVisible(.rightAnkle, knee: .rightKnee)
         return (PortraitBody(box: box, hasBothAnkles: hasBothAnkles), rank)
     }
 }

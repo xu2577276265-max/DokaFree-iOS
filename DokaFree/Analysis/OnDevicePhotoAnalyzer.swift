@@ -71,12 +71,16 @@ enum OnDevicePhotoAnalyzer {
     /// Serialize stills off the main actor so quick changes to the selected
     /// photo do not run several large image pipelines at the same time.
     private actor Worker {
+        #if targetEnvironment(simulator)
+        private lazy var context = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
+        #else
         private lazy var context = CIContext(options: [.cacheIntermediates: false])
+        #endif
 
         func run(_ source: Source, using runner: RequestRunner) throws -> PhotoInsights {
             try Task.checkCancellation()
             let image = try autoreleasepool { try render(source) }
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
+            let handler = makeVisionHandler(image)
 
             let labels = try runner.perform(VNClassifyImageRequest(), on: handler) { request in
                 (request.results ?? []).map { PhotoLabel($0.identifier, confidence: $0.confidence) }
@@ -87,10 +91,14 @@ enum OnDevicePhotoAnalyzer {
                     return max(largest, Double(box.width * box.height))
                 }
             }
+            let light = brightness(of: image)
             let scene = PhotoSceneClassifier.classify(
-                labels ?? [], largestFaceArea: faceArea ?? 0, brightness: brightness(of: image)
+                labels ?? [], largestFaceArea: faceArea ?? 0, brightness: light
             )
             let aesthetics = try score(handler, using: runner)
+            #if DEBUG && targetEnvironment(simulator)
+            print("Vision still", image.width, image.height, light as Any, aesthetics, (labels ?? []).prefix(5))
+            #endif
             let text = try recognizeText(handler, using: runner)
             try Task.checkCancellation()
             if labels == nil, text == nil, scene == .unknown {
@@ -205,10 +213,35 @@ enum OnDevicePhotoAnalyzer {
     }
 }
 
+// Give Vision an upright, fully populated sRGB image. In particular, do not
+// depend on a GPU-backed lazy CGImage when the simulator runs headless.
+func makeVisionHandler(_ image: CGImage) -> VNImageRequestHandler {
+    #if targetEnvironment(simulator)
+    var buffer: CVPixelBuffer?
+    let result = CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA,
+                                     nil, &buffer)
+    if result == kCVReturnSuccess, let buffer,
+       CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess {
+        let bitmap = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+                               width: image.width, height: image.height,
+                               bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
+                                   CGImageAlphaInfo.premultipliedFirst.rawValue)
+        bitmap?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        bitmap?.flush()
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        if bitmap != nil { return VNImageRequestHandler(cvPixelBuffer: buffer, options: [:]) }
+    }
+    #endif
+    return VNImageRequestHandler(cgImage: image, options: [:])
+}
+
 #if targetEnvironment(simulator)
 // A simulator may not expose the hardware accelerators available on
 // an iPhone. Only select a CPU where Vision reports support for it.
 func configureSimulatorVision(_ request: VNRequest) {
+    request.usesCPUOnly = true
     if #available(iOS 17.0, *) {
         guard let stages = try? request.supportedComputeStageDevices else { return }
         for (stage, devices) in stages {

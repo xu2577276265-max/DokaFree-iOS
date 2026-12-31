@@ -5,6 +5,27 @@ import Combine
 @testable import DokaFree
 
 final class CameraPipelineTests: XCTestCase {
+    func testVisionChangesWithPhotoContent() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Aesthetics requires iOS 18") }
+        var scores = Set<Int>()
+        var tags = Set<[String]>()
+        for (name, ext) in [("coffee", "png"), ("landscape", "jpg"), ("night", "jpg")] {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: ext))
+            let input = try XCTUnwrap(UIImage(contentsOfFile: url.path))
+            let result = try await OnDevicePhotoAnalyzer.analyze(input)
+            guard case .score(let score) = result.aesthetics else {
+                XCTFail("Missing aesthetics for \(name)")
+                continue
+            }
+            scores.insert(score)
+            let detected = try XCTUnwrap(result.tags)
+            XCTAssertFalse(detected.isEmpty, name)
+            tags.insert(detected)
+        }
+        XCTAssertGreaterThan(scores.count, 1, "Identical scores on unrelated photos: \(scores)")
+        XCTAssertGreaterThan(tags.count, 1, "Identical tags on unrelated photos: \(tags)")
+    }
+
     private func sample() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

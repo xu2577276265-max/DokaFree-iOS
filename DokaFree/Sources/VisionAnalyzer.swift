@@ -6,7 +6,11 @@ import Vision
 final class VisionAnalyzer: @unchecked Sendable {
     private let motionManager = CMMotionManager()
     private let queue = DispatchQueue(label: "com.dokafree.vision", qos: .userInitiated)
+    #if targetEnvironment(simulator)
+    private let ciContext = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
+    #else
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    #endif
 
     // Only the Vision queue mutates tracking. A new session starts without
     // stale smoothing data, even if its predecessor is still cancelling.
@@ -152,7 +156,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         let stats = extractColorStats(from: small)
         #if targetEnvironment(simulator)
         guard let bitmap = ciContext.createCGImage(small, from: small.extent.integral) else { return .initial }
-        let handler = VNImageRequestHandler(cgImage: bitmap, options: [:])
+        let handler = makeVisionHandler(bitmap)
         #else
         let handler = VNImageRequestHandler(ciImage: small, options: [:])
         #endif
