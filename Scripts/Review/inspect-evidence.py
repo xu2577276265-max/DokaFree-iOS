@@ -1,0 +1,101 @@
+"""Read-only verification of the downloaded XCTest PNGs, without altering them."""
+import sys
+from pathlib import Path
+from PIL import Image
+from hashlib import sha256
+import math
+import json
+from itertools import combinations
+
+root=Path(sys.argv[1])
+assert root.is_dir()
+all_sha=set()
+records={}
+for file in sorted([*root.glob("[0-9][0-9]-*.png"),*root.glob("original-[0-9][0-9]-*.png")]):
+    short_name=file.name.removeprefix('original-')
+    digest=sha256(file.read_bytes()).hexdigest()
+    if digest in all_sha: print('Identical screenshot:',file.name)
+    all_sha.add(digest)
+    with Image.open(file) as img:
+        assert img.format=="PNG"
+        img.verify()
+    with Image.open(file) as img:
+        w,h=img.size
+        print(file.name,w,h,digest[:15])
+        assert w>=600 and h>=700
+        assert img.mode in ("RGBA","RGB")
+        assert max(b-a for a,b in img.getextrema()[:3])>=100
+        records[file.name]={'width':w,'height':h,'sha256':digest}
+        if not short_name.startswith(("05","06","07")): continue
+        pixels=img.load()
+        count=9 if short_name.startswith("05-") else 4
+        cols=3 if count==9 else 2
+        # Match the points in FilmContactSheetTests, ignoring headers/labels.
+        assert w==24+cols*(432+24) and h==94+math.ceil(count/cols)*(288+78)
+        vectors=[]
+        for i in range(count):
+            left=24+(i%cols)*456
+            top=94+(i//cols)*366
+            values=[pixels[x,y][:3] for x in range(left+1,left+432,3) for y in range(top+1,top+288,3)]
+            vectors.append(values)
+        def mad(a,b):
+            return sum(abs(c-d) for u,v in zip(a,b) for c,d in zip(u,v))/(3*len(a))
+        gap,a,b=min((mad(vectors[i],vectors[j]),i,j) for i,j in combinations(range(count),2))
+        print('Mean absolute channel difference of closest image pair:',round(gap,4),'indices',a+1,b+1)
+        if count==9:
+            assert gap>0.01
+            mono=max(max(pix)-min(pix) for pix in vectors[7])
+            print('HP5 maximum channel difference:',mono)
+            records[file.name]['hp5_max_rgb_difference']=mono
+            assert mono<=3, "Visible colour cast on the monochrome preset"
+        elif short_name.startswith("06-"): assert gap>0.01
+        records[file.name]['closest_pair_mad']=round(gap,3)
+if "16-portrait-print.png" in records:
+    import numpy as np
+    def rgb(path):
+        with Image.open(path) as data:
+            return np.asarray(data.convert("RGB"),dtype=np.int16)
+    def measurements(a,b):
+        d=np.abs(a-b)
+        return {"mean_channel_difference":round(float(d.mean()),4),
+                "fraction_modified_over_2":round(float((d.max(axis=2)>2).mean()),5)}
+    proof=rgb(root/"16-portrait-print.png")
+    assert proof.shape==(704,1096,3)
+    original=proof[96:608,24:536]
+    graded=proof[96:608,560:1072]
+    portrait_file=Path("UITests")/"portrait.png"
+    source=measurements(original,rgb(portrait_file))
+    assert source['mean_channel_difference'] < 0.5
+    grade=measurements(original,graded)
+    assert grade['mean_channel_difference']>1 and grade['fraction_modified_over_2']>0.2
+    records['16-portrait-print.png'].update(source=source, grade=grade)
+    print("Unchanged original and graded portrait",source,grade)
+    positions=[]
+    for key in ['12-portrait-guide.png','14-portrait-close.png','15-portrait-full.png']:
+        # Inspect only the viewfinder. The bottom controls contain coloured
+        # photographer icons and cannot be used to prove a ring is visible.
+        frame=rgb(root/key)
+        h,w=frame.shape[:2]
+        roi=frame[int(h*.185):int(h*.637),int(w*.20):int(w*.77)]
+        def locate(colour):
+            py,px=np.nonzero(np.abs(roi-np.array(colour)).max(axis=2)<16)
+            return dict(pixels=int(len(py)),y=round(float(py.mean()),2) if len(py) else None)
+        dot=locate([251,191,36])
+        arc=locate([255,45,85])
+        assert dot['pixels'] > 200 and arc['pixels'] > 24,(key,dot,arc)
+        positions.append(arc['y'])
+        records[key].update(subjectMarker=dot,targetArc=arc)
+    assert positions[1] > positions[0] + 40 and positions[0] > positions[2] + 40,positions
+    print('Distinct portrait targets for half, close and cropped full body',positions)
+    if {'01-analysis.png','02-recommended-film.png'} <= records.keys():
+        a,b=[rgb(root/name) for name in ['01-analysis.png','02-recommended-film.png']]
+        h,w=a.shape[:2]
+        assert a.shape==b.shape
+        region=np.s_[int(.21*h):int(.41*h),int(.21*w):int(.79*w)]
+        applied=measurements(a[region],b[region])
+        assert applied['mean_channel_difference']>1 and applied['fraction_modified_over_2']>0.2
+        print("Visual change in central preview after recommendation",applied)
+        records['02-recommended-film.png'].update(preview=applied)
+if len(sys.argv)>2:
+    Path(sys.argv[2]).write_text(json.dumps(records,indent=2),encoding="utf8")
+assert records, "no named PNGs"

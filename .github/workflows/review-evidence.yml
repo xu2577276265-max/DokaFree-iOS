@@ -1,0 +1,44 @@
+name: Inspect iPhone test results on GitHub
+on:
+  push:
+    branches: [verify/review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  review:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install image readers on the disposable review runner only
+        run: |
+          python3 -m venv "$RUNNER_TEMP/review"
+          "$RUNNER_TEMP/review/bin/python" -m pip install --disable-pip-version-check --quiet pillow numpy
+      - name: Compare the builds, reports and screenshot pixels without a desktop download
+        env:
+          REVIEW_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/review/bin/python" Scripts/Review/review.py'
+      - name: Preserve per-pass reports, image checksums and source references
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: DokaFree-review
+          path: build/review/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep one copy of each verified screenshot on GitHub
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DokaFree-screens
+          path: build/gallery/
+          if-no-files-found: ignore
+          retention-days: 7
