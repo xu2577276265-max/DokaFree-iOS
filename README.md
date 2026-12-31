@@ -23,7 +23,7 @@
 
 1. 打开 [构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions)，原版对照选 **Verify original Doka Free**，AI 版选 **Build Doka Free iOS IPA**。
 2. 下载对应的 `DokaFree-original` 或 `DokaFree-iOS-IPA` 文件，解压后得到 `DokaFree-unsigned.ipa`。
-3. 按 [Windows 免费签名安装步骤](Docs/Windows安装.md) 在自己的 iPhone 上安装。免费个人签名需要定期刷新。无需把 Apple 密码或证书交给本仓库。
+3. 在 iTunes 能看到 iPhone 后，按住 **Shift** 单击 Windows 托盘的 AltServer 图标，选择 **Sideload .ipa…** 和自己的设备，再选人像版 IPA。[直接安装](https://faq.altstore.io/release-notes/altserver)的免费签名每 7 天需手动重装。也可用 AltStore Classic 管理续签。[完整操作步骤](Docs/Windows安装.md)
 4. 先检查相机取景、九档胶片、四位摄影师和 AR 绿圈，再用 AI 版验证新功能。两版沿用同一 Bundle ID，先保存需要保留的照片。
 
 ## 拍照与分析

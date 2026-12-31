@@ -7,6 +7,9 @@ mkdir -p build
 work="$(mktemp -d "$PWD/build/core.XXXXXX")"
 swiftc -swift-version 5 DokaFree/Sources/Models.swift Tests/CompositionCoreTest.swift -o "$work/composition"
 "$work/composition"
+swiftc -swift-version 5 -O DokaFree/Sources/Models.swift DokaFree/Analysis/PortraitGuide.swift \
+    Scripts/PortraitCoverage.swift -o "$work/portrait-coverage"
+"$work/portrait-coverage"
 mkdir -p "$work/Sources/DokaFree" "$work/Tests/DokaFreeTests"
 cp DokaFree/Sources/Models.swift DokaFree/Analysis/PhotoInsights.swift DokaFree/Analysis/PortraitGuide.swift \
     DokaFree/Analysis/ImageFeatures.swift DokaFree/Analysis/FilmRecommendations.swift "$work/Sources/DokaFree/"
