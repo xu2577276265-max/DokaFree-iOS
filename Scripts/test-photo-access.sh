@@ -53,6 +53,8 @@ for round in 1 2 3; do
         xcrun xcresulttool get test-results summary --path "$result" >"$prefix.json"
         xcrun xcresulttool export attachments --path "$result" --output-path "$work/screens-$round-$access"
         python3 Scripts/export-screens.py "$work/screens-$round-$access" "$prefix"
+        # Validate the filesystem separately from the SwiftUI confirmation.
+        python3 Scripts/check-photo-write.py "$device" "$access" "$work/before.json" | tee "$prefix.txt"
         [[ "$status" == 0 ]] || exit "$status"
         python3 - "$prefix.json" "${#checks[@]}" <<'PY'
 import json, sys
@@ -61,6 +63,5 @@ assert result["result"] == "Passed"
 assert result["passedTests"] == int(sys.argv[2]) == result["totalTestCount"]
 assert result["failedTests"] == result["skippedTests"] == result["expectedFailures"] == 0
 PY
-        python3 Scripts/check-photo-write.py "$device" "$access" "$work/before.json" | tee "$prefix.txt"
     done
 done

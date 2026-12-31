@@ -67,10 +67,29 @@ final class PhotoAccessTests: XCTestCase {
         }
         func check(_ id: String, _ initial: String, _ final: String) {
             let option = app.switches.matching(identifier: id).firstMatch
-            XCTAssertEqual(option.value as? String, initial)
-            option.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.50)).tap()
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", final), object: option)
-            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed)
+            let before = option.value as? String
+            XCTAssertEqual(before, initial, "Unexpected initial state of \(id)")
+            // SwiftUI exposes either the complete settings row or its switch.
+            // Tap the actual switch once, then observe the value. On a cold
+            // runner the first accessibility query alone can take six seconds.
+            let bounds = option.frame
+            let offset = max(0.50, 1 - 30 / max(1, bounds.width))
+            option.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.50)).tap()
+            let deadline = ProcessInfo.processInfo.systemUptime + 35
+            var after = app.switches.matching(identifier: id).firstMatch.value as? String
+            while after != final && ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+                after = app.switches.matching(identifier: id).firstMatch.value as? String
+            }
+            print("Setting", id, before ?? "missing", "->", after ?? "missing", "frame", bounds)
+            if after != final {
+                let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                        uniformTypeIdentifier: "public.png")
+                shot.name = "error-setting"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            XCTAssertEqual(after, final, "Failed to change \(id) after a single tap")
         }
         open()
         check("portrait.autoZoom", "1", "0")
