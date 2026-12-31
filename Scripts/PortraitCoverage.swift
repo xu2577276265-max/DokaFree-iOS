@@ -3,7 +3,12 @@ import Foundation
 
 @main
 enum PortraitCoverage {
-    static let viewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    // Compare edges directly. Reconstructing an intersection's width can
+    // lose a bit of precision even for a rectangle far inside the crop.
+    static func contains(_ bounds: CGRect, _ box: CGRect) -> Bool {
+        bounds.minX <= box.minX && bounds.minY <= box.minY &&
+        bounds.maxX >= box.maxX && bounds.maxY >= box.maxY
+    }
 
     static func check(_ condition: Bool, _ context: @autoclosure () -> String) {
         if !condition {
@@ -65,7 +70,8 @@ enum PortraitCoverage {
                                     enlarged += 1
                                     let k = target / current
                                     let crop = CGRect(x: 0.5 - 0.5 / k, y: 0.5 - 0.5 / k, width: 1 / k, height: 1 / k)
-                                    check(viewport.contains(crop) && crop.contains(region),
+                                    check(contains(CGRect(x: 0, y: 0, width: 1, height: 1), crop)
+                                          && contains(crop, region),
                                           "Zoom cut off subject \(framing) \(region) \(crop)")
                                     check(region.minY - rect.height * 0.22 > crop.minY &&
                                           (!full || crop.maxY - region.maxY > 0.07 / k),
