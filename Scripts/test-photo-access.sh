@@ -28,8 +28,8 @@ for round in 1 2 3; do
     for access in grant revoke; do
         checks=("-only-testing:$testgroup/testDeniedPhotoAccess")
         if [[ "$access" == grant ]]; then
-            checks=("-only-testing:$testgroup/testSaveWithAddOnlyAccess"
-                    "-only-testing:$testgroup/testSettingsSurviveRelaunch")
+            checks=("-only-testing:$testgroup/testRomySettingsSurviveRelaunch"
+                    "-only-testing:$testgroup/testSaveWithAddOnlyAccess")
         fi
         prefix="$out/$round-$access"
         result="$work/photos-$round-$access.xcresult"

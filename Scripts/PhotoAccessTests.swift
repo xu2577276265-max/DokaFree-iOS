@@ -10,6 +10,23 @@ final class PhotoAccessTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    private func screenshot(_ name: String) {
+        let item = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                 uniformTypeIdentifier: "public.png")
+        item.name = name
+        item.lifetime = .keepAlways
+        add(item)
+    }
+
+    private func waitUntil(_ condition: () -> Bool, timeout: TimeInterval) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            if condition() { return true }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+
     private func startPortrait() throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -20,12 +37,34 @@ final class PhotoAccessTests: XCTestCase {
         XCTAssertLessThan(data.count, 120_000)
         app.launchEnvironment["DOKA_UI_TEST_PHOTO"] = data
         app.launch()
-        let film = app.buttons["ai.film.doka_portrait"]
-        XCTAssertTrue(film.waitForExistence(timeout: 70))
+        let id = "ai.film.doka_portrait"
+        let film = app.buttons[id]
+        let menu = app.buttons["studio.films"]
+        XCTAssertTrue(film.waitForExistence(timeout: 80))
+        XCTAssertTrue(menu.label.contains("原图直出"))
+        // A lazy recommendation grid can enter the accessibility hierarchy
+        // before the row has reached its final position in the sheet.
+        let ready = waitUntil({
+            guard film.isEnabled, film.isHittable else { return false }
+            let frame = film.frame
+            return frame.height >= 44 && frame.maxY < menu.frame.minY &&
+                frame == film.frame && !film.isSelected
+        }, timeout: 35)
+        if !ready { screenshot("error-picker-not-ready") }
+        XCTAssertTrue(ready)
+        print("Portrait choice ready", film.frame)
         film.tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: film)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 20), .completed)
-        XCTAssertTrue(app.buttons["studio.films"].label.contains("Doka 人像"))
+        // Observe a fresh snapshot after the async render. Don't send a
+        // second tap or use the Photos action until both controls agree.
+        let selected = waitUntil({
+            app.buttons[id].isSelected && menu.label.contains("Doka 人像") && app.buttons["studio.save"].isEnabled
+        }, timeout: 45)
+        if !selected {
+            screenshot("error-portrait-selection")
+            print("Portrait choice failed", menu.label, app.buttons[id].isSelected)
+        }
+        XCTAssertTrue(selected, "Selecting the Doka portrait grade failed")
+        print("Selected Doka portrait for Photos")
         return app
     }
 
@@ -36,11 +75,7 @@ final class PhotoAccessTests: XCTestCase {
         button.tap()
         let confirmation = app.staticTexts.matching(identifier: message).firstMatch
         let confirmed = confirmation.waitForExistence(timeout: 18)
-        let item = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
-                                 uniformTypeIdentifier: "public.png")
-        item.name = name
-        item.lifetime = .keepAlways
-        add(item)
+        screenshot(name)
         XCTAssertTrue(confirmed, "Missing \(message). \(app.debugDescription)")
         XCTAssertTrue(button.isEnabled)
         // The print must still be available for a second attempt after denial.
@@ -55,7 +90,7 @@ final class PhotoAccessTests: XCTestCase {
         try save(message: "未保存，请在系统设置中允许添加照片", name: "20-portrait-denied")
     }
 
-    func testSettingsSurviveRelaunch() throws {
+    func testRomySettingsSurviveRelaunch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         func open() {
@@ -82,13 +117,7 @@ final class PhotoAccessTests: XCTestCase {
                 after = app.switches.matching(identifier: id).firstMatch.value as? String
             }
             print("Setting", id, before ?? "missing", "->", after ?? "missing", "frame", bounds)
-            if after != final {
-                let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
-                                        uniformTypeIdentifier: "public.png")
-                shot.name = "error-setting"
-                shot.lifetime = .keepAlways
-                add(shot)
-            }
+            if after != final { screenshot("error-setting") }
             XCTAssertEqual(after, final, "Failed to change \(id) after a single tap")
         }
         open()
