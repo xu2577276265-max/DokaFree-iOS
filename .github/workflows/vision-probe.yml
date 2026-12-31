@@ -8,8 +8,11 @@ permissions:
 jobs:
   check:
     if: github.event.repository.private == false
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     timeout-minutes: 24
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DOKA_IOS_MAJOR: '18'
     steps:
       - uses: actions/checkout@v6
         with:
