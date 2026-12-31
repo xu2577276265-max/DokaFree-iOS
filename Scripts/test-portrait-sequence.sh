@@ -42,6 +42,16 @@ for round in 1 2 3; do
     status=0
     xcodebuild "${args[@]}" -resultBundlePath "$result" test-without-building \
         2>&1 | tee "$prefix.log" || status=$?
+    if [[ "$mode" == picker && "$round" == 1 && "$status" != 0 ]] &&
+        grep -Eq 'Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.' "$prefix.log" &&
+        ! grep -Fq "Test Case '" "$prefix.log"; then
+        cp "$prefix.log" "$prefix.accessibility-startup.log"
+        echo "::warning::System picker UI test runner failed before discovery. Preserving log and starting once more."
+        result="$work/picker-first-launch.xcresult"
+        status=0
+        xcodebuild "${args[@]}" -resultBundlePath "$result" test-without-building \
+            2>&1 | tee "$prefix.log" || status=$?
+    fi
     xcrun xcresulttool get test-results summary --path "$result" >"$prefix.json"
     xcrun xcresulttool export attachments --path "$result" --output-path "$work/screens-$round"
     python3 Scripts/export-screens.py "$work/screens-$round" "$prefix"

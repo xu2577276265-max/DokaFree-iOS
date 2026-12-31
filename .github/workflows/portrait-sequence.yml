@@ -1,7 +1,7 @@
 name: Check Romy, full-size portraits or the system photo picker
 on:
   push:
-    branches: [verify/sequence, verify/fullsize, verify/picker]
+    branches: [verify/sequence, verify/fullsize, verify/picker, verify/picker26]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
       DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
       DOKA_IOS_MAJOR: ${{ github.ref_name == 'verify/picker' && '27' || '26' }}
       DOKA_SIMULATOR_JOBS: "2"
-      DOKA_TEST: ${{ github.ref_name == 'verify/fullsize' && 'fullsize' || github.ref_name == 'verify/picker' && 'picker' || 'sequence' }}
+      DOKA_TEST: ${{ github.ref_name == 'verify/fullsize' && 'fullsize' || startsWith(github.ref_name, 'verify/picker') && 'picker' || 'sequence' }}
     steps:
       - uses: actions/checkout@v6
         with:
