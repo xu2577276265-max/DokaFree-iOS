@@ -1,0 +1,25 @@
+name: Exercise the camera's production code on native Apple Vision
+on:
+  push:
+    branches: [verify/native]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    if: github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require native scoring, classification, OCR and body landmarks three times
+        run: bash Scripts/test-native-vision.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: DokaFree-native-vision
+          path: build/native/*.txt
+          if-no-files-found: error
+          retention-days: 7

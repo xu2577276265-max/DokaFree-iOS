@@ -3,6 +3,19 @@ import XCTest
 @testable import DokaFree
 
 final class PortraitGuideTests: XCTestCase {
+    func testSilhouetteCanGuideDistanceButNeverCertifiesAnkles() throws {
+        let person = face(0.5, 0.22, height: 0.09)
+        let box = CGRect(x: 0.34, y: 0.15, width: 0.32, height: 0.7)
+        let body = try XCTUnwrap(PortraitBody.silhouette(box, face: person.box))
+        let guidance = guide([person], .full, body: body)
+        XCTAssertTrue(guidance.portraitSilhouette)
+        XCTAssertTrue(guidance.cue.contains("鞋尖"))
+        XCTAssertFalse(guidance.portraitFeetVisible)
+        XCTAssertFalse(guidance.locked)
+        XCTAssertNil(PortraitBody.silhouette(box, face: face().box))
+        XCTAssertNil(PortraitBody.silhouette(box, face: face(0.2, 0.22, height: 0.09).box))
+        XCTAssertNil(PortraitBody.silhouette(box.offsetBy(dx: 0, dy: 0.15), face: person.box))
+    }
     func testAutoZoomWaitsForStableSinglePersonAndReservesHeadroom() {
         let steps = [0.5, 1, 1.5, 2, 2.5, 3]
         var plan = PortraitZoom()
@@ -29,6 +42,22 @@ final class PortraitGuideTests: XCTestCase {
         XCTAssertEqual(plan.next(cropped, framing: .full, current: 2, steps: [1, 2], at: 1), 1)
         for time in [2.0, 2.4, 2.8, 3.2] {
             XCTAssertNil(plan.next(cropped, framing: .full, current: 2, steps: [2], at: time))
+        }
+    }
+
+    func testAutoZoomNeverChangesAGreenCompositionOrFollowsAWalkingSubject() {
+        var plan = PortraitZoom()
+        // At 2x a 35% face could be reframed at 1.5x, but the camera has
+        // already confirmed a good shot. Keep the framing until it changes.
+        let ready = guide([face(0.5, 0.28, height: 0.34)])
+        XCTAssertTrue(ready.locked)
+        let steps = [1.0, 1.5, 2.0, 2.5]
+        for time in [0.0, 0.2, 0.5, 0.8] {
+            XCTAssertNil(plan.next(ready, framing: .half, current: 2, steps: steps, at: time))
+        }
+        for i in 0...5 {
+            let moving = guide([face(0.34 + Double(i) * 0.065, 0.44, height: 0.12)])
+            XCTAssertNil(plan.next(moving, framing: .half, current: 1, steps: steps, at: 1 + Double(i) * 0.2))
         }
     }
 

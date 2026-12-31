@@ -78,6 +78,8 @@ enum PhotoSceneClassifier {
         "city", "cityscape", "skyline", "street", "street light", "neon", "skyscraper",
         "traffic light", "lighting", "dusk", "twilight", "building", "bridge"
     ]
+    private static let containers: Set<String> = ["cup", "mug", "bowl", "plate", "saucer"]
+    private static let utensils: Set<String> = ["fork", "spoon", "knife", "chopsticks"]
 
     static func classify(_ labels: [PhotoLabel], largestFaceArea: Double,
                          brightness: Double?) -> PhotoScene {
@@ -91,13 +93,21 @@ enum PhotoSceneClassifier {
         let people = strongest(portrait)
         let meal = strongest(food)
         let outdoors = strongest(landscape)
-        let nightScore = strongest(night)
+        // Skylights, moon motifs and a blue daytime sky can all elicit a night
+        // label. Don't let one such label override a brightly lit scene.
+        let nightScore: Float = (brightness ?? 0) > 0.48 ? 0 : strongest(night)
         if meal >= 0.35 && meal >= people && meal >= nightScore { return .food }
+        // A cup by itself could be an empty product shot. Require independent
+        // evidence of a place setting before suggesting food photography.
+        if strongest(containers) >= 0.65 && strongest(utensils) >= 0.6 &&
+            strongest(["tableware", "cutlery", "utensil"]) >= 0.65 && people < 0.5 {
+            return .food
+        }
         if people >= 0.5 && (largestFaceArea >= 0.004 || people > max(outdoors, nightScore)) {
             return .portrait
         }
         if nightScore >= 0.35 { return .night }
-        if let brightness, brightness < 0.25, strongest(lights) >= 0.3 { return .night }
+        if let brightness, brightness < 0.32, strongest(lights) >= 0.45 { return .night }
         if outdoors >= 0.3 { return .landscape }
         if largestFaceArea >= 0.004 { return .portrait }
         // Darkness alone is also consistent with a covered lens or a dark interior.
@@ -105,6 +115,10 @@ enum PhotoSceneClassifier {
     }
 
     private static let names = [
+        "outdoor": "户外", "indoors": "室内", "indoor": "室内", "land": "陆地",
+        "tableware": "餐具", "utensil": "餐具", "cutlery": "餐具", "spoon": "勺子",
+        "fork": "叉子", "knife": "餐刀", "chopsticks": "筷子", "structure": "构筑物",
+        "skyscraper": "高楼", "cloudy": "多云", "wood processed": "木材", "liquid": "液体",
         "person": "人物", "people": "人物", "human face": "人脸", "face": "人脸",
         "portrait": "人像", "selfie": "自拍", "hair": "头发", "glasses": "眼镜",
         "hat": "帽子", "clothing": "衣物", "baby": "婴儿", "child": "儿童",

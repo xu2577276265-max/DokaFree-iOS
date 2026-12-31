@@ -293,6 +293,7 @@ struct ContentView: View {
                         .padding(.horizontal, 10).frame(height: 30)
                         .background(.black.opacity(0.6), in: Capsule())
                         .accessibilityIdentifier(state.hasSubject ? "camera.guidance.result" : "camera.guidance.searching")
+                        .accessibilityValue(fullLengthStatus(state))
                     Spacer()
                     if portrait {
                         portraitMode
@@ -375,6 +376,13 @@ struct ContentView: View {
             }
         }
         .padding(10)
+    }
+
+    private func fullLengthStatus(_ state: CompositionState) -> String {
+        guard camera.selectedPhotographerId == "romy", camera.portraitFraming == .full,
+              state.hasSubject else { return "" }
+        if state.portraitFeetVisible { return "双踝可见" }
+        return state.portraitSilhouette ? "全身轮廓，需检查鞋尖" : "尚未确认双踝"
     }
 
     // MARK: - Bottom Control Dock

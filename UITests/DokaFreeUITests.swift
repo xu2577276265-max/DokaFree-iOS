@@ -75,6 +75,7 @@ final class DokaFreeUITests: XCTestCase {
         snapshot(screenshot)
         let identifiers = Set(choices.allElementsBoundByIndex.map { $0.identifier })
         let expected = Set(expectedFilms.map { "ai.film." + $0 })
+        XCTAssertTrue(app.staticTexts["ai.scene"].label.contains(scene))
         XCTAssertEqual(identifiers, expected, "Expected \(scene). \(app.debugDescription)")
         #else
         throw XCTSkip("The injected input fixture is simulator-only.")
@@ -130,6 +131,7 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(button.label.contains("全身"))
         let cue = app.staticTexts["camera.guidance.cue"]
         XCTAssertTrue(cue.label.contains("脚"), "Avoid a false lock on a cropped upper-body portrait")
+        XCTAssertEqual(result.value as? String, "尚未确认双踝")
         snapshot("15-portrait-full")
         #else
         throw XCTSkip("Use a camera on the real iPhone.")
@@ -149,6 +151,11 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["camera.portraitMode"].label.contains("全身"))
         XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
         snapshot("17-portrait-standing")
+        let evidence = try XCTUnwrap(app.staticTexts["camera.guidance.result"].value as? String)
+        XCTAssertTrue(["双踝可见", "全身轮廓，需检查鞋尖"].contains(evidence), evidence)
+        if evidence.contains("轮廓") {
+            XCTAssertFalse(app.staticTexts["camera.guidance.cue"].label.contains("按下快门"))
+        }
         let cue = app.staticTexts["camera.guidance.cue"]
         XCTAssertTrue(cue.exists)
         XCTAssertFalse(cue.label.contains("让双脚入镜"), "Check the ankle detection on a full length sample")
@@ -208,6 +215,7 @@ final class DokaFreeUITests: XCTestCase {
         }
         XCTAssertTrue((1...2).contains(choices.count))
         snapshot("01-analysis")
+        XCTAssertTrue(app.staticTexts["ai.scene"].label.contains("美食"))
         XCTAssertTrue(app.staticTexts["美食"].exists || choice.identifier == "ai.film.kodak_gold",
                       "A coffee cup should select the food presets. Got \(choice.identifier).")
         let label = choice.label
@@ -248,7 +256,12 @@ final class DokaFreeUITests: XCTestCase {
             XCTFail("OCR did not find the printed date. \(app.debugDescription)")
             return
         }
-        if !recognized.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(recognized.label.contains("胶片相机"))
+        XCTAssertTrue(recognized.label.contains("DOKA"))
+        let analysis = app.scrollViews["studio.analysis"]
+        if recognized.frame.maxY > analysis.frame.maxY || !recognized.isHittable {
+            analysis.swipeUp()
+        }
         snapshot("03-ocr")
         #else
         throw XCTSkip("The injected input fixture is simulator-only.")

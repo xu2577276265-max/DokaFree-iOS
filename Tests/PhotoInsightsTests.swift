@@ -40,6 +40,21 @@ final class PhotoInsightsTests: XCTestCase {
         XCTAssertEqual(scene([PhotoLabel("night", confidence: .nan)]), .unknown)
     }
 
+    func testPlaceSettingNeedsIndependentEvidenceAndNightNeedsCompatibleLight() {
+        let cup = PhotoLabel("cup", confidence: 0.92)
+        let table = PhotoLabel("tableware", confidence: 0.95)
+        let spoon = PhotoLabel("spoon", confidence: 0.89)
+        XCTAssertEqual(scene([cup, table]), .unknown)
+        XCTAssertEqual(scene([cup, table, spoon]), .food)
+        XCTAssertEqual(scene([cup, table, spoon], face: 0.04), .portrait)
+        let sky = [PhotoLabel("night_sky", confidence: 0.7), PhotoLabel("sky", confidence: 0.95)]
+        XCTAssertEqual(scene(sky, brightness: 0.72), .landscape)
+        XCTAssertEqual(scene(sky, brightness: 0.13), .night)
+        let city = [PhotoLabel("cityscape", confidence: 0.9), PhotoLabel("outdoor", confidence: 0.94)]
+        XCTAssertEqual(scene(city, brightness: 0.29), .night)
+        XCTAssertEqual(scene(city, brightness: 0.58), .landscape)
+    }
+
     func testTagsAreRankedTranslatedUniqueAndBounded() {
         let labels = [PhotoLabel("ocean", confidence: 0.7), PhotoLabel("sky", confidence: 0.9),
                       PhotoLabel("sea", confidence: 0.64), PhotoLabel("dog", confidence: 0.01),

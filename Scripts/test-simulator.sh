@@ -39,6 +39,15 @@ else
 fi
 xcrun simctl bootstatus "$device" -b
 xcrun simctl list devices booted | tee "$out/device.txt"
+if [[ "$pass" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Launch once without LLDB. A fresh runner can spend most of the first
+    # XCUIApplication timeout installing SwiftUI frameworks and font caches.
+    app="$work/derived/Build/Products/Debug-iphonesimulator/DokaFree.app"
+    xcrun simctl install "$device" "$app"
+    xcrun simctl launch "$device" com.dokafree.camera
+    sleep 6
+    xcrun simctl terminate "$device" com.dokafree.camera
+fi
 work="$(mktemp -d "$work/pass-$pass.XXXXXX")"
 
 # Keep failing tests and their screenshots visible, even on a runtime that

@@ -30,11 +30,26 @@ enum PortraitVision {
         var measured = visible.map { PortraitFace(box: $0.box, eyes: nil) }
         if framing == .full {
             let pose = VNDetectHumanBodyPoseRequest()
-            guard perform(pose) else { return (measured, nil) }
-            let candidates = (pose.results ?? []).compactMap {
-                bodyCandidate($0, primary: visible.first?.box)
+            var body: PortraitBody?
+            if perform(pose) {
+                let candidates = (pose.results ?? []).compactMap {
+                    bodyCandidate($0, primary: visible.first?.box)
+                }
+                body = candidates.max { $0.rank < $1.rank }?.body
             }
-            return (measured, candidates.max { $0.rank < $1.rank }?.body)
+            if body?.hasBothAnkles == true { return (measured, body) }
+            guard visible.count == 1, let face = visible.first?.box, face.height < 0.19 else {
+                return (measured, body)
+            }
+            let humans = VNDetectHumanRectanglesRequest()
+            humans.upperBodyOnly = false
+            guard perform(humans), let results = humans.results else { return (measured, body) }
+            let matching = results.compactMap { human -> PortraitBody? in
+                let b = human.boundingBox
+                let rect = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                return PortraitBody.silhouette(rect, face: face)
+            }
+            return (measured, matching.count == 1 ? matching[0] : body)
         }
 
         // Run at most one landmark request on a pre-detected face. When eyes
@@ -84,9 +99,6 @@ enum PortraitVision {
         _ pose: VNHumanBodyPoseObservation, primary: CGRect?
     ) -> (body: PortraitBody, rank: CGFloat)? {
         guard let points = try? pose.recognizedPoints(.all) else { return nil }
-        #if DEBUG && targetEnvironment(simulator)
-        print("Pose joints", points.map { ($0.key.rawValue, $0.value.confidence, $0.value.location) })
-        #endif
         var joints: [Joint: CGPoint] = [:]
         for (name, point) in points {
             let threshold: Float = 0.3

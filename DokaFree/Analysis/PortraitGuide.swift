@@ -19,6 +19,18 @@ struct PortraitFace: Equatable, Sendable {
 struct PortraitBody: Equatable, Sendable {
     let box: CGRect
     let hasBothAnkles: Bool
+    var silhouetteOnly = false
+
+    /// A whole-human rectangle can guide distance on platforms where pose
+    /// estimation is unavailable. A contour is never evidence of two ankles.
+    static func silhouette(_ box: CGRect, face: CGRect) -> PortraitBody? {
+        guard box.height >= 0.32, box.width > 0.055, face.height > 0,
+              box.minY > 0.005, box.maxY < 0.982, box.minX > 0.005, box.maxX < 0.995,
+              box.contains(CGPoint(x: face.midX, y: face.midY)),
+              face.midY <= box.minY + box.height * 0.24,
+              box.height >= face.height * 5.2 else { return nil }
+        return PortraitBody(box: box, hasBothAnkles: false, silhouetteOnly: true)
+    }
 }
 
 enum PortraitGuide {
@@ -41,6 +53,7 @@ enum PortraitGuide {
         state.portraitFaceCount = subjects.count
         let full = framing == .full
         state.portraitFeetVisible = full && pose?.hasBothAnkles == true
+        state.portraitSilhouette = full && pose?.silhouetteOnly == true
         guard !subjects.isEmpty || (full && pose != nil) else {
             state.target = NormalizedPoint(x: 0.5, y: full ? 0.5 : 0.30)
             state.cue = full ? "请让人物从头到脚入镜" : "请让人脸进入画面"
@@ -93,7 +106,7 @@ enum PortraitGuide {
 
         // Show just the most important correction. All directions refer to
         // motion in the preview, including when the front camera is mirrored.
-        if full && pose?.hasBothAnkles != true {
+        if full && !state.portraitFeetVisible && !state.portraitSilhouette {
             state.cue = "拉远画面，让双脚入镜"
         } else if tooClose || upper > lower || bounds.width > 0.91 {
             state.cue = "拉远一点，给人物留空间"
@@ -115,6 +128,8 @@ enum PortraitGuide {
         } else if full && group {
             // A single skeletal observation cannot certify everyone's feet.
             state.cue = "请确认每个人的双脚都已入镜"
+        } else if state.portraitSilhouette {
+            state.cue = "已框住人物，请确认鞋尖和脚下留白"
         } else {
             state.locked = true
             state.cue = "构图就绪，按下快门"
@@ -156,21 +171,23 @@ struct PortraitZoom {
 
     mutating func next(_ state: CompositionState, framing: PortraitFraming,
                        current: Double, steps: [Double], at now: TimeInterval) -> Double? {
-        guard state.hasSubject, state.portraitFaceCount == 1, let box = state.portraitBox,
+        // A green composition is a commitment to the current frame. A later
+        // zoom must not move the target as the photographer presses the shutter.
+        guard !state.locked, state.hasSubject, state.portraitFaceCount == 1, let box = state.portraitBox,
               box.height > 0, box.width > 0, current > 0, current.isFinite,
               abs(state.tiltDeg) < 12 else { self = PortraitZoom(); return nil }
         let full = framing == .full
         let ideal: Double = full ? 0.72 : framing == .half ? 0.235 : 0.415
         let height = Double(box.height)
-        let missingFeet = full && !state.portraitFeetVisible
-        let margin = full ? 0.018 : height * 0.22
+        let missingFeet = full && !state.portraitFeetVisible && !state.portraitSilhouette
+        let margin = full ? height * 0.06 : height * 0.22
         // Project the face, headroom and feet into the proposed centre crop.
         // Only enlarge when that crop has enough space on all four sides.
         let safe = steps.filter { step in
             guard step >= 1, step <= 2.5 else { return false }
             if step <= current { return true }
             let scale = step / current
-            return !missingFeet &&
+            return !missingFeet && !state.portraitSilhouette &&
                 (Double(box.minY) - margin - 0.5) * scale >= -0.46 &&
                 (Double(box.maxY) - 0.5) * scale <= (full ? 0.41 : 0.45) &&
                 max(0.5 - Double(box.minX), Double(box.maxX) - 0.5) * scale <= 0.44
@@ -210,7 +227,7 @@ struct PortraitVoice {
     private var lastSpoken = -Double.infinity
 
     mutating func prompt(_ state: CompositionState, at now: TimeInterval) -> String? {
-        guard state.hasSubject else { previous = ""; return nil }
+        guard state.hasSubject else { previous = ""; spoken = ""; return nil }
         if previous != state.cue {
             previous = state.cue
             firstSeen = now

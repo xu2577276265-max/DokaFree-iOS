@@ -1,6 +1,9 @@
 import CoreImage
+import Foundation
 import ImageIO
+#if canImport(UIKit)
 import UIKit
+#endif
 import Vision
 #if targetEnvironment(simulator)
 import CoreML
@@ -21,6 +24,7 @@ enum OnDevicePhotoAnalyzer {
         }
     }
 
+    #if canImport(UIKit)
     static func analyze(_ image: UIImage) async throws -> PhotoInsights {
         try Task.checkCancellation()
         guard let pixels = image.cgImage.map({ CIImage(cgImage: $0) }) ?? image.ciImage else {
@@ -28,6 +32,7 @@ enum OnDevicePhotoAnalyzer {
         }
         return try await analyze(Source(pixels: pixels, orientation: exif(image.imageOrientation)))
     }
+    #endif
 
     static func analyze(_ image: CGImage,
                         orientation: CGImagePropertyOrientation = .up) async throws -> PhotoInsights {
@@ -40,6 +45,7 @@ enum OnDevicePhotoAnalyzer {
         let orientation: CGImagePropertyOrientation
     }
 
+    #if canImport(UIKit)
     private static func exif(_ orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
         // UIImage.Orientation and the EXIF enum use different raw values.
         switch orientation {
@@ -55,6 +61,7 @@ enum OnDevicePhotoAnalyzer {
         }
     }
 
+    #endif
     private static let worker = Worker()
 
     private static func analyze(_ source: Source) async throws -> PhotoInsights {
@@ -110,7 +117,7 @@ enum OnDevicePhotoAnalyzer {
 
         private func score(_ handler: VNImageRequestHandler,
                            using runner: RequestRunner) throws -> PhotoInsights.Aesthetics {
-            guard #available(iOS 18.0, *) else { return .needsIOS18 }
+            guard #available(iOS 18.0, macOS 15.0, *) else { return .needsIOS18 }
             #if compiler(>=6.0)
             return try runner.perform(VNCalculateImageAestheticsScoresRequest(), on: handler) {
                 PhotoInsights.Aesthetics.fromVision($0.results?.first?.overallScore)
