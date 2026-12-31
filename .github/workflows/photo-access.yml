@@ -1,0 +1,31 @@
+name: Exercise Photos permissions and portrait controls on a disposable iPhone
+on:
+  push:
+    branches: [verify/photos]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  photos:
+    if: github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 65
+    env:
+      DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
+      DOKA_IOS_MAJOR: "26"
+      DOKA_SIMULATOR_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare XcodeGen
+        run: bash Scripts/prepare-xcodegen.sh
+      - name: Check an actual Photos write, denial and saved preferences three times
+        run: bash Scripts/test-photo-access.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: DokaFree-photos
+          path: build/photo-tests/
+          if-no-files-found: error
+          retention-days: 7
