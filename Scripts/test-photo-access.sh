@@ -41,7 +41,8 @@ for round in 1 2 3; do
         # The Intel simulator can fail before XCTest even creates a test
         # session. Preserve that failure and retry initialization only when
         # no test case has begun. Never retry a failed assertion or a write.
-        if [[ "$status" != 0 ]] && grep -Fq 'Timed out while loading Accessibility.' "$prefix.log" &&
+        if [[ "$status" != 0 ]] &&
+            grep -Eq 'Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.' "$prefix.log" &&
             ! grep -Fq "Test Case '" "$prefix.log"; then
             cp "$prefix.log" "$prefix.accessibility-startup.log"
             echo "::warning::Accessibility was not ready before test discovery. Retrying startup once."

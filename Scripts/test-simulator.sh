@@ -48,7 +48,7 @@ if [[ "$pass" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
         python3 Scripts/check-update.py "$device" after "$app" "$work/update.json" | tee "$out/after-update.txt"
     fi
     xcrun simctl launch "$device" com.dokafree.camera
-    sleep 6
+    sleep 20
     xcrun simctl terminate "$device" com.dokafree.camera
 fi
 work="$(mktemp -d "$work/pass-$pass.XXXXXX")"
@@ -58,6 +58,21 @@ work="$(mktemp -d "$work/pass-$pass.XXXXXX")"
 status=0
 xcodebuild "${build_args[@]}" -resultBundlePath "$work/Tests.xcresult" test-without-building \
     2>&1 | tee "$out/tests.txt" || status=$?
+
+# A cold runner can fail before XCUITest has a session. Preserve that log and
+# allow one clean first pass only if all unit tests succeeded and no UI test
+# began. Never resume after an assertion failure or mix partial results.
+if [[ "$status" != 0 && "$pass" == 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] &&
+    grep -Eq 'Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.' "$out/tests.txt" &&
+    grep -Fq 'Executed 40 tests, with 0 failures' "$out/tests.txt" &&
+    ! grep -Eq "Test Case '.*DokaFreeUITests\.|Test Case '.*' failed|XCTAssert.*failed" "$out/tests.txt"; then
+    cp "$out/tests.txt" "$out/first-startup.txt"
+    echo "::warning::UI test runner failed before discovery. Preserved first-startup.txt. Starting a complete first pass."
+    work="$(mktemp -d "$work/pass-1.XXXXXX")"
+    status=0
+    xcodebuild "${build_args[@]}" -resultBundlePath "$work/Tests.xcresult" test-without-building \
+        2>&1 | tee "$out/tests.txt" || status=$?
+fi
 
 if test -d "$work/Tests.xcresult"; then
     xcrun xcresulttool get test-results summary --path "$work/Tests.xcresult" >"$out/summary.json" || true
