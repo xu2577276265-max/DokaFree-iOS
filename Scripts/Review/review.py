@@ -42,7 +42,10 @@ def save(path, obj):
 def api(path, token, raw=False):
     repo = os.environ["GITHUB_REPOSITORY"]
     assert re.fullmatch(r"[\w.-]+/[\w.-]+", repo)
-    url = "https://api.github.com/repos/" + repo + "/actions/" + path
+    if re.fullmatch(r"check-runs/[0-9]+/annotations", path):
+        url = "https://api.github.com/repos/" + repo + "/" + path
+    else:
+        url = "https://api.github.com/repos/" + repo + "/actions/" + path
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     # Artifact storage has its own temporary download URL. Do not forward a token.
     req.add_unredirected_header("Authorization", "Bearer " + token)
@@ -140,6 +143,20 @@ def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     token = os.environ.pop("REVIEW_TOKEN")
     config = read(HERE / "runs.json")
+    # Only inspect infrastructure cancellations with zero started steps.
+    # These jobs must never contribute to a test result.
+    for number in config.pop("unstarted", []):
+        assert isinstance(number, int)
+        jobs = api("runs/%d/jobs" % number, token)["jobs"]
+        for item in jobs:
+            if item.get("steps") or item["conclusion"] != "cancelled":
+                continue
+            try:
+                notices = api("check-runs/%d/annotations" % item["id"], token)
+            except RuntimeError:
+                notices = []
+            print("Queue diagnostic", number, item.get("labels"), item.get("created_at"), item.get("completed_at"),
+                  [n["message"][:260] for n in notices])
     assert not set(config) - set(SYSTEMS) - {"package", "nativeArm", "photos", "picker", "metal"}
     OUT.mkdir(parents=True)
     GALLERY.mkdir()
