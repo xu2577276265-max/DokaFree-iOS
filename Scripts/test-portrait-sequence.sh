@@ -64,6 +64,7 @@ for round in 1 2 3; do
     [[ "$status" == 0 ]] || exit "$status"
     if [[ "$mode" == sequence ]]; then
         test -s "$prefix/21-romy-sequence.png"
+        test -s "$prefix/41-portrait-director.png"
     elif [[ "$mode" == metal ]]; then
         for image in 25-still-forward 26-metal-forward 27-still-mirror 28-metal-mirror; do
             test -s "$prefix/$image.png"

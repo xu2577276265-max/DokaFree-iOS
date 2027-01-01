@@ -38,7 +38,8 @@ for n in range(1,4):
     assert log.count(" testReframeLockPrintAndLoseSubject]' passed")==1
     assert log.count('Romy sequence passed: zoom, reframe, green, voice cue, print, release')==1
     faces=re.findall(r'Romy frame (\d+) ',log)
-    assert faces==['1']*7+['0'],faces
+    assert faces==['1']*13+['0'],faces
+    [open_eyes] = re.findall(r'Romy director passed: obstruction, cleared, simulated blink, countdown restart, fire once observedEyesOpen (true|false)',log)
     zoom=float(re.search('Romy zoom ([0-9.]+) pan',log)[1])
     assert zoom in (1.5,2.0,2.5)
     shot=src/stem/'21-romy-sequence.png'
@@ -53,7 +54,16 @@ for n in range(1,4):
     green,clean=green_count(locked),green_count(printed)
     assert green > clean+300, (green,clean)
     assert float(np.abs(locked-printed).mean())>1.0
+    director=src/stem/'41-portrait-director.png'
+    with Image.open(director) as img:
+        assert img.size==(1392,1992) and img.format=='PNG'
+        guide=np.array(img.convert('RGB'),dtype=np.int16)
+    blocked=green_count(guide[78:958,24:684,:])
+    cleared=green_count(guide[78:958,708:1368,:])
+    assert cleared>blocked+300,(blocked,cleared)
     evidence['passes'].append(dict(device=device['modelName'],os=device['osVersion'],
+        obstacleGreen=blocked, clearedGreen=cleared, observedEyesOpen=open_eyes=="true",
+        simulatedTriggers=1, directorSHA=hashlib.sha256(director.read_bytes()).hexdigest(),
         start=summary['startTime'],end=end,frames=len(faces),zoom=zoom,greenPixels=green,
         printGreenPixels=clean,sha256=hashlib.sha256(shot.read_bytes()).hexdigest()))
 (job/'sequence-report.json').write_text(json.dumps(evidence,indent=2),encoding='utf8')

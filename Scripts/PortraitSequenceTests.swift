@@ -87,6 +87,7 @@ final class PortraitSequenceTests: XCTestCase {
             XCTAssertEqual(voice.prompt(ready, at: time), i == 2 ? ready.cue : nil)
         }
         XCTAssertEqual(ready.cue, "已对齐 · 按下快门")
+        try await exerciseDirector(aligned, ready: ready, analyzer: analyzer)
         let pipeline = FilmPipeline()
         let film = AIPhotographer.byId("romy").defaultFilterId
         let output = try XCTUnwrap(pipeline.grade(aligned, filterId: film, photographerId: "romy",
@@ -108,7 +109,83 @@ final class PortraitSequenceTests: XCTestCase {
         print("Romy sequence passed: zoom, reframe, green, voice cue, print, release")
     }
 
-    private func attach(_ stages: [(UIImage, CompositionState?, String)]) throws {
+    // Place a vertical obstruction in the sky of the test target. The face
+    // pixels and optics do not change. Both measurements go through the
+    // real analyzer. The simulator supplies no IMU or physical shutter.
+    private func exerciseDirector(_ aligned: UIImage, ready: CompositionState,
+                                  analyzer: VisionAnalyzer) async throws {
+        let face = try XCTUnwrap(ready.detectedFaces.first)
+        let x = face.midX * size.width
+        let sky = (face.midY - 0.76 * face.height) * size.height
+        XCTAssertGreaterThan(sky, 30)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let blocked = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            aligned.draw(at: .zero)
+            UIColor(white: 0.30, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: sky))
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: x - 7, y: 0, width: 14, height: sky))
+        }
+        var obstruction = CompositionState.initial
+        for _ in 0..<3 {
+            try await Task.sleep(nanoseconds: 220_000_000)
+            obstruction = try await measure(blocked, with: analyzer)
+        }
+        XCTAssertTrue(obstruction.subjectClutter, obstruction.poseAdvice)
+        XCTAssertTrue(obstruction.poseAdvice.contains("竖线"), obstruction.poseAdvice)
+        XCTAssertFalse(obstruction.locked)
+        var cleared = CompositionState.initial
+        for _ in 0..<3 {
+            try await Task.sleep(nanoseconds: 220_000_000)
+            cleared = try await measure(aligned, with: analyzer)
+        }
+        XCTAssertFalse(cleared.subjectClutter)
+        XCTAssertTrue(cleared.locked, cleared.cue)
+        var shutter = PortraitTrigger()
+        shutter.arm(at: 0)
+        for i in 0...10 {
+            XCTAssertNotEqual(shutter.update(obstruction, at: Double(i)/5, fresh: true, focusing: false), .fire)
+        }
+        // Exercise the production state machine even on runtimes that do not
+        // support landmarks. Log measured eyes separately from controlled inputs.
+        var stable = cleared
+        XCTAssertGreaterThan(stable.portraitClarity ?? 0, 0.2)
+        stable.portraitStill = true
+        stable.portraitEyesOpen = true
+        var blink = stable
+        var eyeCheck = PortraitReadiness()
+        let reading = PortraitReadings(light: stable.portraitLight, clarity: stable.portraitClarity)
+        for _ in 0..<2 {
+            blink = stable
+            eyeCheck.apply(&blink, eyes: .closed, reading: reading, rotation: 0,
+                           validLevel: true, obstructed: false)
+        }
+        XCTAssertFalse(blink.locked)
+        XCTAssertTrue(blink.cue.contains("眨眼"))
+        var steps = [PortraitTrigger.Step]()
+        for i in 11...43 {
+            let state = i == 18 ? blink : stable
+            let step = shutter.update(state, at: Double(i)/5, fresh: true, focusing: false)
+            if i == 19 { XCTAssertEqual(step, .countdown(2)) }
+            if i <= 26 { XCTAssertNotEqual(step, .fire) }
+            steps.append(step)
+        }
+        XCTAssertEqual(steps.filter { $0 == .fire }.count, 1)
+        XCTAssertEqual(steps.last, .off)
+        print("Romy director passed: obstruction, cleared, simulated blink, countdown restart, fire once",
+              "observedEyesOpen", cleared.portraitEyesOpen)
+        try attach([(blocked, obstruction, obstruction.poseAdvice),
+                    (aligned, cleared, "移开障碍 · 重新对齐"),
+                    (aligned, blink, "模拟闭眼信号 · \(blink.cue)"),
+                    (aligned, ready, "模拟稳住 · 只触发一次")],
+                   name: "41-portrait-director", headline: "Romy  /  背景实测与模拟快门逻辑 · 未调用实机快门")
+    }
+
+    private func attach(_ stages: [(UIImage, CompositionState?, String)],
+                        name: String = "21-romy-sequence",
+                        headline: String = "Romy  /  模拟器样片 · 变焦与对齐") throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -125,7 +202,6 @@ final class PortraitSequenceTests: XCTestCase {
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: 1392, height: 1992), format: format).image { ctx in
             UIColor(white: 0.06, alpha: 1).setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 1392, height: 1992))
-            let headline = "Romy  /  模拟器样片 · 变焦与对齐"
             (headline as NSString).draw(at: CGPoint(x: 24, y: 19), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white])
             for (index, image) in panes.enumerated() {
@@ -138,7 +214,7 @@ final class PortraitSequenceTests: XCTestCase {
         }
         let attachment = XCTAttachment(data: try XCTUnwrap(sheet.pngData()), uniformTypeIdentifier: "public.png")
         attachment.lifetime = .keepAlways
-        attachment.name = "21-romy-sequence"
+        attachment.name = name
         add(attachment)
     }
 }
