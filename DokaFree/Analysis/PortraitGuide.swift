@@ -78,12 +78,16 @@ struct PortraitPin {
 struct PortraitFace: Equatable, Sendable {
     let box: CGRect
     let eyes: NormalizedPoint?
+    var lids: EyeState = .unknown
+    var facing = 0.0
+    var headTilt = 0.0
 }
 
 struct PortraitBody: Equatable, Sendable {
     let box: CGRect
     let hasBothAnkles: Bool
     var silhouetteOnly = false
+    var poseHints = PoseHints()
 
     /// A whole-human rectangle can guide distance on platforms where pose
     /// estimation is unavailable. A contour is never evidence of two ankles.

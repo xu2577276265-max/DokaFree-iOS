@@ -116,8 +116,24 @@ enum VisionAcceptance {
                         "Standing portrait requires two skeletal ankle observations")
         } else {
             try require(!state.locked && !state.portraitSilhouette, "Cropped body marked complete")
-            let half = PortraitVision.measure(faces: found, framing: .half, perform: perform)
+            let size = preview ? CGSize(width: 480, height: 640) : CGSize(width: pixels.width, height: pixels.height)
+            let half = PortraitVision.measure(faces: found, framing: .half, imageSize: size,
+                                               includePose: true, perform: perform)
             try require(half.faces.first?.eyes != nil, "Eye landmarks missing from \(name)")
+            if let face = half.faces.first {
+                let quality = VNDetectFaceCaptureQualityRequest()
+                quality.inputFaceObservations = found
+                try handler.perform([quality])
+                let score = quality.results?.first?.faceCaptureQuality?.doubleValue ?? -1
+                print("Moment check", preview, "eyes", face.lids, "quality", score, "direction", face.facing)
+                try require((0...1).contains(score) && score > 0, "No native face capture quality")
+                try require(face.lids == .open, "Failed to confirm open eyes on the reference portrait")
+                if !preview {
+                    let detail = PortraitReadings.measure(pixels, face: face.box)
+                    print("Face check", detail)
+                    try require((detail.clarity ?? 0) >= 0.20, "Missed detail in the test portrait")
+                }
+            }
             print("Eye landmarks confirmed", name)
         }
     }

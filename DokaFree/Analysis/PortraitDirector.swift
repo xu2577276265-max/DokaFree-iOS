@@ -109,7 +109,7 @@ struct PortraitReadings: Equatable {
     }
 }
 
-struct PoseHints: Equatable {
+struct PoseHints: Equatable, Sendable {
     var shoulderSlope: Double?
     var wristOnFace = false
     var edgeWrist = false

@@ -96,7 +96,7 @@ struct PortraitReadiness {
     }
 }
 
-enum EyeState: Equatable {
+enum EyeState: Equatable, Sendable {
     case unknown, open, closed
 
     /// Lid separation perpendicular to the longest chord. Using a bounding

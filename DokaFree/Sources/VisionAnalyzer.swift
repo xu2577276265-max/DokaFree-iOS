@@ -21,6 +21,11 @@ final class VisionAnalyzer: @unchecked Sendable {
         var faceCount = 0
         var pin: PortraitPin?
         var placement: PortraitPlacement = .automatic
+        var planner = PortraitPlanner()
+        var readiness = PortraitReadiness()
+        var pose = PoseHints()
+        var poseAt = -Double.infinity
+        var priorFace: CGRect?
     }
 
     // The source is immutable. Tracking stays on the serial queue and the
@@ -32,6 +37,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         let framing: PortraitFraming
         let sensorRoll: Double?
         let elevation: Double?
+        let rotation: Double?
         let completion: (CompositionState) -> Void
     }
 
@@ -96,11 +102,13 @@ final class VisionAnalyzer: @unchecked Sendable {
             let interval = photographerId == "romy" ? (framing == .full ? 230 : 155) : 100
             nextAnalysis = now + .milliseconds(interval)
             // Pull only when a frame is accepted. No per-sample main-queue callbacks.
-            let gravity = motionManager.deviceMotion?.gravity
+            let motion = motionManager.deviceMotion
+            let gravity = motion?.gravity
+            let spin = motion.map { hypot(hypot($0.rotationRate.x, $0.rotationRate.y), $0.rotationRate.z) }
             let roll = gravity.flatMap { Self.roll(from: $0) }
             let elevation = gravity.map { asin(max(-1, min(1, $0.z))) * (frontCamera ? -180 : 180) / Double.pi }
             return Frame(session: session, image: ciImage, photographerId: photographerId, framing: framing,
-                         sensorRoll: roll, elevation: elevation, completion: completion)
+                         sensorRoll: roll, elevation: elevation, rotation: spin, completion: completion)
         }
         guard let frame = accepted else { return }
 
@@ -184,6 +192,9 @@ final class VisionAnalyzer: @unchecked Sendable {
                 guard let index else {
                     // No fallback to another person's body, even in full-length mode.
                     tracking.subject = nil
+                    tracking.priorFace = nil
+                    tracking.readiness = PortraitReadiness()
+                    tracking.planner = PortraitPlanner()
                     var held = CompositionState.initial
                     held.scene = .portrait
                     held.detectedFaces = boxes
@@ -193,19 +204,67 @@ final class VisionAnalyzer: @unchecked Sendable {
                 }
                 subjects = [visible[index].0]
             }
+            let now = ProcessInfo.processInfo.systemUptime
+            let newBox = subjects.compactMap(PortraitVision.viewfinderBox).max { $0.height < $1.height }
+            if let box = newBox, let prior = tracking.priorFace, box.intersects(prior) {
+                // Same region. Reuse only the short-lived shoulder hints, not eyes.
+            } else {
+                tracking.planner = PortraitPlanner()
+                tracking.readiness = PortraitReadiness()
+                tracking.poseAt = -.infinity
+                tracking.pose = PoseHints()
+                tracking.subject = nil
+            }
+            tracking.priorFace = newBox
+            let checkPose = frame.framing == .half && now - tracking.poseAt >= 0.75
             let measurements = PortraitVision.measure(
-                faces: subjects, framing: frame.framing
+                faces: subjects, framing: frame.framing, imageSize: small.extent.size, includePose: checkPose
             ) { request in
                 stats.hasDetail && self.perform(request, on: handler, for: frame)
+            }
+            if checkPose || frame.framing == .full {
+                tracking.poseAt = now
+                tracking.pose = measurements.body?.poseHints ?? PoseHints()
             }
             guard gate.withLock({ session === tracking }) else { return .initial }
             // For portraits use gravity instead of arbitrary lines in the background.
             let roll = frame.sensorRoll ?? 0
             let tilt = tracking.tilt.map { $0 + (roll - $0) * 0.42 } ?? roll
             tracking.tilt = tilt
+            var field = PortraitReadings()
+            var plan: PortraitPlan?
+            var hint = tracking.pose
+            let lead = measurements.faces.first
+            if let face = lead, !measurements.faces.dropFirst().contains(where: { $0.box.height >= face.box.height * 0.40 }) {
+                #if targetEnvironment(simulator)
+                field = PortraitReadings.measure(bitmap, face: face.box)
+                #else
+                if let sample = ciContext.createCGImage(small, from: small.extent.integral) {
+                    field = PortraitReadings.measure(sample, face: face.box)
+                }
+                #endif
+                hint.facing = face.facing
+                hint.headTilt = face.headTilt
+                plan = tracking.planner.plan(face: face.box, hints: hint, field: field,
+                                              others: boxes.filter { $0 != face.box },
+                                              preference: tracking.placement)
+            }
             var result = PortraitGuide.evaluate(faces: measurements.faces, body: measurements.body,
                                                 framing: frame.framing, tiltDeg: tilt,
-                                                elevationDeg: frame.elevation, placement: tracking.placement)
+                                                elevationDeg: frame.elevation, placement: plan?.placement ?? tracking.placement)
+            if let plan, let lead, result.portraitFaceCount == 1 {
+                result.portraitPlan = plan.title
+                result.planReason = plan.reason
+                result.poseAdvice = plan.obstacle.isEmpty
+                    ? hint.suggestion(framing: frame.framing, elevation: frame.elevation) : plan.obstacle
+                tracking.readiness.apply(&result, eyes: lead.lids, reading: field,
+                                         rotation: frame.rotation, validLevel: frame.sensorRoll != nil,
+                                         obstructed: !plan.obstacle.isEmpty || hint.wristOnFace)
+            } else if result.portraitFaceCount > 1 {
+                result.portraitPlan = "合影居中"
+                result.planReason = "保留每一张脸"
+                result.poseAdvice = "让大家靠拢，前后错开半步"
+            }
             result.detectedFaces = boxes
             result.pinnedFace = tracking.pin?.box
             if result.hasSubject {

@@ -20,6 +20,8 @@ enum PortraitVision {
     static func measure(
         faces: [VNFaceObservation],
         framing: PortraitFraming,
+        imageSize: CGSize = .zero,
+        includePose: Bool = false,
         perform: (VNRequest) -> Bool
     ) -> (faces: [PortraitFace], body: PortraitBody?) {
         let visible = faces.compactMap { face -> (observation: VNFaceObservation, box: CGRect)? in
@@ -33,28 +35,29 @@ enum PortraitVision {
         }
 
         var measured = visible.map { PortraitFace(box: $0.box, eyes: nil) }
-        if framing == .full {
+        var body: PortraitBody?
+        if framing == .full || (includePose && visible.count == 1) {
             let pose = VNDetectHumanBodyPoseRequest()
-            var body: PortraitBody?
             if perform(pose) {
                 let candidates = (pose.results ?? []).compactMap {
                     bodyCandidate($0, primary: visible.first?.box)
                 }
                 body = candidates.max { $0.rank < $1.rank }?.body
             }
-            if body?.hasBothAnkles == true { return (measured, body) }
-            guard visible.count == 1, let face = visible.first?.box, face.height < 0.19 else {
-                return (measured, body)
+            if framing == .full, body?.hasBothAnkles != true, visible.count == 1,
+               let face = visible.first?.box, face.height < 0.19 {
+                let humans = VNDetectHumanRectanglesRequest()
+                humans.upperBodyOnly = false
+                if perform(humans), let results = humans.results {
+                    let matching = results.compactMap { human -> PortraitBody? in
+                        let b = human.boundingBox
+                        let rect = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                        return PortraitBody.silhouette(rect, face: face)
+                    }
+                    if matching.count == 1 { body = matching[0] }
+                }
             }
-            let humans = VNDetectHumanRectanglesRequest()
-            humans.upperBodyOnly = false
-            guard perform(humans), let results = humans.results else { return (measured, body) }
-            let matching = results.compactMap { human -> PortraitBody? in
-                let b = human.boundingBox
-                let rect = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-                return PortraitBody.silhouette(rect, face: face)
-            }
-            return (measured, matching.count == 1 ? matching[0] : body)
+            if framing == .full && imageSize == .zero { return (measured, body) }
         }
 
         // Run at most one landmark request on a pre-detected face. When eyes
@@ -63,15 +66,36 @@ enum PortraitVision {
         // 40% as tall as the nearest person. It uses no single eye in that case.
         guard let primary = visible.first, primary.box.height >= 0.075,
               !visible.dropFirst().contains(where: { $0.box.height >= primary.box.height * 0.40 })
-        else { return (measured, nil) }
+        else { return (measured, body) }
         let landmarks = VNDetectFaceLandmarksRequest()
         landmarks.inputFaceObservations = [primary.observation]
         if perform(landmarks), let face = landmarks.results?.first,
            let eyes = eyeMidpoint(face), primary.box.contains(eyes) {
             measured[0] = PortraitFace(box: primary.box,
                                        eyes: NormalizedPoint(x: Double(eyes.x), y: Double(eyes.y)))
+            if let left = face.landmarks?.leftEye?.normalizedPoints,
+               let right = face.landmarks?.rightEye?.normalizedPoints,
+               let a = center(of: left), let b = center(of: right) {
+                let size = CGSize(width: face.boundingBox.width * imageSize.width,
+                                  height: face.boundingBox.height * imageSize.height)
+                measured[0].lids = EyeState.judge(EyeState.aperture(left, size: size),
+                                                  EyeState.aperture(right, size: size))
+                let span = abs(b.x - a.x)
+                if span > 0.12 {
+                    measured[0].headTilt = Double(abs(b.y-a.y) * size.height / max(1, span * size.width))
+                    if let nose = face.landmarks?.nose?.normalizedPoints, let tip = center(of: nose) {
+                        // Project the nose onto the eye axis to separate head roll
+                        // from face direction. No inference of gaze or identity.
+                        let dx = (b.x-a.x) * size.width, dy = (b.y-a.y) * size.height
+                        let vx = (tip.x - (a.x+b.x)*0.5) * size.width
+                        let vy = (tip.y - (a.y+b.y)*0.5) * size.height
+                        let amount = Double((vx*dx + vy*dy) / max(1, dx*dx + dy*dy))
+                        measured[0].facing = min(1, max(-1, dx > 0 ? amount : -amount))
+                    }
+                }
+            }
         }
-        return (measured, nil)
+        return (measured, body)
     }
 
     private static func eyeMidpoint(_ face: VNFaceObservation) -> CGPoint? {
@@ -155,6 +179,17 @@ enum PortraitVision {
         }
         let hasBothAnkles = ankleVisible(.leftAnkle, knee: .leftKnee)
             && ankleVisible(.rightAnkle, knee: .rightKnee)
-        return (PortraitBody(box: box, hasBothAnkles: hasBothAnkles), rank)
+        var body = PortraitBody(box: box, hasBothAnkles: hasBothAnkles)
+        if let a = joints[.leftShoulder], let b = joints[.rightShoulder], abs(a.x-b.x) > 0.11 {
+            body.poseHints.shoulderSlope = Double((b.y - a.y) / (b.x - a.x))
+        }
+        for wrist in [Joint.leftWrist, Joint.rightWrist] {
+            guard let p = joints[wrist], let score = points[wrist]?.confidence, score > 0.45 else { continue }
+            if let primary, primary.insetBy(dx: primary.width*0.08, dy: 0).contains(p) {
+                body.poseHints.wristOnFace = true
+            }
+            if p.x < 0.03 || p.x > 0.97 || p.y > 0.975 { body.poseHints.edgeWrist = true }
+        }
+        return (body, rank)
     }
 }
