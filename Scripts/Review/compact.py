@@ -69,27 +69,39 @@ def bundle(report, folder, gallery, ipa):
     package = dest / "DokaFree-1.4.ipa"
     shutil.copyfile(ipa, package)
     assert sha(package) == match["ipaSHA256"]
-    budget = 1_790_000 - packed_size(folder)
+    budget = 1_805_000 - packed_size(folder)
     assert budget > 350_000
     receipts = {}
     files = {int(p.name[:2]): p for p in gallery.glob("[0-9][0-9]-*.png")}
     required = [30, 29, 31, 32, 33, 34, 35, 12, 18, 9, 16, 5, 3, 1, 2, 6]
-    if "sequence" in report:
-        required.append(21)
-    optional = [24, 26, 28, 17, 19, 20, 22, 23, 10, 11, 14, 15, 8, 13, 4, 7]
+    for test, numbers in [("sequence", [21]), ("picker", [22, 23, 24]),
+                          ("metal", [26, 28]), ("photos", [19, 20])]:
+        if test in report or test + "27" in report:
+            required.extend(numbers)
+    # Allocate more bytes to multi-panel proofs and phone controls used in
+    # the printed guide. Never let the first few screenshots crowd out a
+    # later feature. Unused space rolls over to the next image.
+    weights = {30: 145, 21: 68, 5: 66, 16: 52, 6: 42}
+    for n in (29, 31, 32, 33, 34, 35, 12, 18, 9):
+        weights[n] = 41
+    remaining = sum(weights.get(n, 26) for n in required)
+    optional = [17, 14, 15, 10, 11, 8, 13, 4, 7, 25, 27]
     for n in required + optional:
         if n not in files and n in optional:
             continue
         path = files[n]
         assert sha(path) == report["screens"][path.name]
-        allowance = min(budget, (165_000 if n == 30 else 87_000 if n == 21 else 67_000) if n in required else 45_000)
+        allowance = min(budget, 24_000)
         if n in required:
-            allowance = min(allowance, budget - (len(required) - len(receipts) - 1) * 24_000)
-        if allowance < 17_000:
+            weight = weights.get(n, 26)
+            allowance = min(int(budget * weight / remaining), weight * 1024)
+            remaining -= weight
+        if allowance < 14_000:
             assert n not in required
             continue
-        long_edge = 1230 if n in (21, 30) else 1040
-        for scale, q in [(1, 87), (0.92, 78), (0.84, 71), (0.76, 66), (0.65, 61), (0.54, 55), (0.44, 53)]:
+        long_edge = 1230 if n in (21, 30) else 1040 if n in weights else 810
+        for scale, q in [(1, 87), (1, 78), (0.92, 72), (0.83, 69), (0.76, 64),
+                         (0.67, 60), (0.59, 56), (0.51, 53), (0.44, 49)]:
             data = jpeg(path, int(long_edge * scale), q)
             if len(data) + 512 <= allowance:
                 break
@@ -103,6 +115,7 @@ def bundle(report, folder, gallery, ipa):
             dims = image.size
             image.verify()
         receipts[thumb.name] = dict(sha256=sha(thumb), png=sha(path), size=dims)
+        print("Review thumbnail", n, dims, len(data))
         budget -= len(data) + 512
     manifest = dict(source=report["sha"], run=report["package"], ipa=sha(package), previews=receipts)
     (dest / "receipt.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")

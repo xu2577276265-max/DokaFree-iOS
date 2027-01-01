@@ -31,6 +31,8 @@ ARTIFACTS = {
     "sequence": "DokaFree-sequence", "fullsize": "DokaFree-fullsize",
 }
 SYSTEMS = {"ios26": [], "ios27": ["--ios27"], "compat": ["--compat"], "up": ["--upgrade"]}
+EXTRA = {"nativeArm": "native", "nativeIntel": "native", "metal27": "metal", "picker27": "picker",
+         "photos": "photos", "sequence": "sequence", "fullsize": "fullsize", "metal": "metal", "picker": "picker"}
 
 
 def read(path):
@@ -161,8 +163,7 @@ def main():
                 notices = []
             print("Queue diagnostic", number, item.get("labels"), item.get("created_at"), item.get("completed_at"),
                   [n["message"][:260] for n in notices])
-    assert not set(config) - set(SYSTEMS) - {"package", "nativeArm", "nativeIntel", "photos", "picker",
-                                            "metal", "sequence", "fullsize"}
+    assert not set(config) - set(SYSTEMS) - set(EXTRA) - {"package"}
     OUT.mkdir(parents=True)
     GALLERY.mkdir()
     primary = str(config.pop("package"))
@@ -174,8 +175,7 @@ def main():
         check("offline", primary, commits[primary])
     for tag, run in inputs.items():
         print("Checking source and digest", tag, run, flush=True)
-        keys = ["iphone", "xcode", "verification", "repeat"] if tag in SYSTEMS else [
-            "native" if tag in ("nativeArm", "nativeIntel") else tag]
+        keys = ["iphone", "xcode", "verification", "repeat"] if tag in SYSTEMS else [EXTRA[tag]]
         commits[run], _ = retrieve(run, keys, token)
     assert primary in commits
     main_sha = commits[primary]
@@ -190,7 +190,7 @@ def main():
                 for path in sorted((directory / "verification/screens").glob("[0-9][0-9]-*.png")):
                     save_gallery(path)
         else:
-            part = "native" if tag in ("nativeArm", "nativeIntel") else tag
+            part = EXTRA[tag]
             check(part, run, commits[run] if part == "native" else primary)
             record = read(directory / (part + "-report.json"))
             if part == "native":
@@ -200,9 +200,18 @@ def main():
             elif tag == "photos":
                 for case in record["passes"][0]:
                     save_gallery(directory / "photos" / case["screenshot"])
-            elif tag in ("picker", "metal", "sequence"):
-                for path in sorted((directory / part / "pass-1").glob("[0-9][0-9]-*.png")):
-                    save_gallery(path)
+            elif part in ("picker", "metal", "sequence"):
+                if part in ("picker", "metal"):
+                    major = "27." if tag.endswith("27") else "26."
+                    assert all(p["os"].startswith(major) for p in record["passes"])
+                # Both runtimes are measured independently. Keep only one
+                # first-pass example per feature for the small desktop copy.
+                prefer27 = inputs.get("ios27") == primary or part not in inputs
+                choice = part + "27" if prefer27 and part + "27" in inputs else part
+                record["inGallery"] = tag == choice
+                if tag == choice:
+                    for path in sorted((directory / part / "pass-1").glob("[0-9][0-9]-*.png")):
+                        save_gallery(path)
             result[tag] = record
         save(OUT / (tag + ".json"), result[tag])
     hashes = {result[tag]["casesSHA256"] for tag in SYSTEMS if tag in inputs}
