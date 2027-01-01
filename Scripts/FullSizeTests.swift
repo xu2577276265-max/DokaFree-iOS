@@ -84,10 +84,35 @@ final class FullSizeTests: XCTestCase {
         let output = try XCTUnwrap(graded.jpegData(compressionQuality: 0.9))
         let decoded = try XCTUnwrap(UIImage(data: output))
         XCTAssertEqual(decoded.size, portrait)
-        let change = difference(captured, try sample(XCTUnwrap(decoded.cgImage)))
+        let referencePrint = try sample(XCTUnwrap(decoded.cgImage))
+        let change = difference(captured, referencePrint)
         XCTAssertGreaterThan(change, 1)
         print("Full size 3024x4032 mirrored", mirrored, "orientation error", expected,
               "opposite", reversed, "film change", change, "bytes", output.count)
+        // Exercise the same high-resolution recipe that the studio applies
+        // after the thumbnail is tapped. Compare it to the base film, then
+        // require an exact return to the retained, unfiltered original.
+        let effect = PortraitFinish(style: mirrored ? .cinema : .flash, strength: 0.8)
+        try autoreleasepool {
+            let styled = try XCTUnwrap(pipeline.grade(original, filterId: "doka_portrait",
+                                                       photographerId: "romy", exposureEV: 0,
+                                                       autoRetouch: true, portraitMetering: true, finish: effect))
+            let bytes = try XCTUnwrap(styled.jpegData(compressionQuality: 0.9))
+            let reopened = try XCTUnwrap(UIImage(data: bytes))
+            XCTAssertEqual(reopened.size, portrait)
+            XCTAssertEqual(reopened.imageOrientation, .up)
+            let samples = try sample(XCTUnwrap(reopened.cgImage))
+            let delta = difference(samples, referencePrint)
+            let opposite = difference(samples, referencePrint, mirrored: true)
+            XCTAssertGreaterThan(delta, 1)
+            XCTAssertGreaterThan(opposite, delta + 12)
+            let reset = try XCTUnwrap(pipeline.grade(original, filterId: "natural",
+                                                      photographerId: "romy", exposureEV: 0,
+                                                      autoRetouch: true, portraitMetering: true, finish: effect))
+            XCTAssertTrue(reset === original)
+            XCTAssertEqual(try sample(XCTUnwrap(reset.cgImage)), captured)
+            print("Full style", effect.style.rawValue, "3024x4032", delta, opposite, bytes.count)
+        }
         return output
     }
 
