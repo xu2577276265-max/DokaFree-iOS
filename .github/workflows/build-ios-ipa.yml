@@ -50,7 +50,7 @@ jobs:
           echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
           echo "DOKA_IOS_MAJOR=18" >> "$GITHUB_ENV"
       - name: Select an iPhone 12 Pro Max on the requested iOS runtime
-        if: inputs.runner == 'xcode-27' || (github.event_name == 'push' && (github.ref_name == 'verify/ios26' || github.ref_name == 'verify/ios27'))
+        if: inputs.runner == 'xcode-27' || (github.event_name == 'push' && (github.ref_name == 'verify/ios26' || github.ref_name == 'verify/ios27' || github.ref_name == 'verify/portrait'))
         env:
           IOS_VERSION: ${{ (inputs.runner == 'xcode-27' || github.ref_name == 'verify/ios27') && '27' || '26' }}
         run: |
