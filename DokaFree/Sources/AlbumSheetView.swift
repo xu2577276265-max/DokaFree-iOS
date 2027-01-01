@@ -100,6 +100,7 @@ private struct PhotoStudio: View {
 
     @GestureState private var comparing = false
     @State private var confirmRemoval = false
+    @State private var showPalette = false
 
     private let accent = Color(hex: 0x34D399)
     private var currentFilm: FilmPreset { FilmPreset.byId(photo.filterId) }
@@ -122,6 +123,9 @@ private struct PhotoStudio: View {
                 Divider()
                 actionBar
             }
+        }
+        .sheet(isPresented: $showPalette) {
+            PortraitPalette(camera: camera, photo: photo)
         }
         .confirmationDialog("从临时工作台移除这张照片？", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("移出工作台", role: .destructive, action: remove)
@@ -150,14 +154,26 @@ private struct PhotoStudio: View {
                     }
                 }
             HStack(spacing: 4) {
-                Text(comparing ? "原片" : "按住画面对比原片")
+                Text(comparing ? "原片" : "按住对比原片")
                 Spacer()
-                if photo.isImported {
+                if photo.finish.style != .classic {
+                    Text("\(photo.finish.style.title) \(Int((photo.finish.strength * 100).rounded()))%")
+                } else if photo.isImported {
                     Text("相册导入")
                 } else {
                     Text(AIPhotographer.byId(photo.photographerId).name)
                     if photo.score > 0 { Text("· 构图 \(photo.score)") }
                 }
+                Button { showPalette = true } label: {
+                    Label("人像试色", systemImage: "square.grid.3x2.fill")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 9).frame(height: 30)
+                        .background(accent.opacity(0.13), in: Capsule())
+                        .frame(minHeight: 40)
+                }
+                .foregroundStyle(accent)
+                .accessibilityIdentifier("studio.palette")
+                .disabled(camera.isProcessing || camera.isSaving)
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .font(.caption).foregroundStyle(.secondary)

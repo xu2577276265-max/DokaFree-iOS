@@ -309,7 +309,8 @@ final class FilmPipeline {
 
     /// Both the first render and subsequent filter changes start from the same original.
     func grade(_ original: UIImage, filterId: String, photographerId: String,
-               exposureEV: Double, autoRetouch: Bool, portraitMetering: Bool = false) -> UIImage? {
+               exposureEV: Double, autoRetouch: Bool, portraitMetering: Bool = false,
+               finish: PortraitFinish = .classic) -> UIImage? {
         if filterId == "natural" { return original }
         guard let cgImage = original.cgImage,
               let preset = FilmPreset.all.first(where: { $0.id == filterId }) else { return nil }
@@ -318,6 +319,9 @@ final class FilmPipeline {
         let params = CompositionSolver.merge(base: preset.params, extraEV: exposureEV, retouch: retouch)
         let input = meteredInput(source, photographerId: photographerId, manualEV: exposureEV,
                                  autoRetouch: autoRetouch, portraitMetering: portraitMetering)
-        return renderUIImage(apply(to: input, params: params), scale: original.scale)
+        let film = apply(to: input, params: params)
+        let effect = finish.applicable(to: filterId)
+        let mask = effect.amount > 0 ? personMatte(source) : nil
+        return renderUIImage(applyFinish(effect, to: film, matte: mask), scale: original.scale)
     }
 }

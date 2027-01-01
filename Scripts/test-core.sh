@@ -12,9 +12,10 @@ swiftc -swift-version 5 -O DokaFree/Sources/Models.swift DokaFree/Analysis/Portr
 "$work/portrait-coverage"
 mkdir -p "$work/Sources/DokaFree" "$work/Tests/DokaFreeTests"
 cp DokaFree/Sources/Models.swift DokaFree/Analysis/PhotoInsights.swift DokaFree/Analysis/PortraitGuide.swift \
-    DokaFree/Analysis/ImageFeatures.swift DokaFree/Analysis/FilmRecommendations.swift "$work/Sources/DokaFree/"
+    DokaFree/Analysis/ImageFeatures.swift DokaFree/Analysis/FilmRecommendations.swift \
+    DokaFree/Analysis/PortraitStyle.swift "$work/Sources/DokaFree/"
 cp Tests/PhotoInsightsTests.swift Tests/FilmRecommendationTests.swift Tests/PortraitGuideTests.swift \
-    Tests/PortraitStabilityTests.swift "$work/Tests/DokaFreeTests/"
+    Tests/PortraitStabilityTests.swift Tests/PortraitStyleTests.swift "$work/Tests/DokaFreeTests/"
 cat >"$work/Package.swift" <<'SWIFT'
 // swift-tools-version: 5.9
 import PackageDescription

@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// Keep both gestures in the exact coordinate space of the visible image.
 /// A long press never fires the ordinary focus action on release.
@@ -564,7 +565,7 @@ struct ContentView: View {
             }
 
             // Shutter Row
-            HStack {
+            HStack(spacing: 0) {
                 // Built-in Album Thumbnail
                 Button { presentStudio(camera.album.first?.id) } label: {
                     ZStack(alignment: .bottomTrailing) {
@@ -598,9 +599,15 @@ struct ContentView: View {
                 .accessibilityIdentifier("camera.studio")
                 .disabled(importing || camera.isProcessing)
 
-                Spacer()
+                Spacer(minLength: 1)
+                if camera.selectedPhotographerId == "romy" {
+                    portraitStyles
+                } else {
+                    Color.clear.frame(width: 46, height: 46).allowsHitTesting(false)
+                }
+                Spacer(minLength: 1)
 
-                // Doka Signature Shutter Button
+                // Shutter
                 Button {
                     camera.capturePhoto()
                 } label: {
@@ -619,7 +626,9 @@ struct ContentView: View {
                 .disabled(!camera.isReady || camera.isProcessing || camera.isSaving || importing)
                 .opacity(camera.isReady ? 1 : 0.4)
 
-                Spacer()
+                Spacer(minLength: 1)
+                flashOptions
+                Spacer(minLength: 1)
 
                 // Flip Front/Back Camera
                 Button {
@@ -636,9 +645,73 @@ struct ContentView: View {
                 .accessibilityLabel("切换前后摄像头")
                 .disabled(!camera.isReady || camera.isProcessing)
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 18)
             .padding(.bottom, 8)
         }
+    }
+
+    private var portraitStyles: some View {
+        let active = camera.effectiveFinish
+        return Menu {
+            Section("人像风格") {
+                ForEach(PortraitStyle.allCases) { style in
+                    Button { camera.choosePortraitStyle(style) } label: {
+                        if active.style == style { Label(style.title, systemImage: "checkmark") }
+                        else { Text(style.title) }
+                    }
+                }
+            }
+            if active.style != .classic {
+                Section("风格强度") {
+                    ForEach([40, 60, 80, 100], id: \.self) { level in
+                        Button { camera.setPortraitStrength(Double(level) / 100) } label: {
+                            if Int((active.amount * 100).rounded()) == level {
+                                Label("\(level)%", systemImage: "checkmark")
+                            } else { Text("\(level)%") }
+                        }
+                    }
+                }
+            }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: "camera.filters").font(.system(size: 19))
+                Text(active.style == .classic ? "人像风格" : active.style.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundColor(active.style == .classic ? .white : accent)
+            .frame(width: 46, height: 48)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("人像风格，\(active.style.title)")
+        .accessibilityIdentifier("camera.styles")
+    }
+
+    private var flashOptions: some View {
+        let flash = camera.flashMode
+        let supported = camera.availableFlashModes.count > 1
+        return Menu {
+            ForEach(camera.availableFlashModes, id: \.rawValue) { mode in
+                let title = mode == .off ? "关闭" : mode == .on ? "开启" : "自动"
+                Button { camera.flashMode = mode } label: {
+                    if flash == mode { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: flash == .off ? "bolt.slash" : "bolt.fill").font(.system(size: 18))
+                Text(flash == .off ? "闪光灯" : flash == .on ? "已开启" : "自动闪光")
+                    .font(.system(size: 10, weight: .medium)).lineLimit(1)
+            }
+            .frame(width: 46, height: 48)
+            .foregroundColor(flash == .off ? .white : .yellow)
+            .opacity(supported ? 1 : 0.34)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(supported ? "闪光灯" : "当前镜头没有可用闪光灯")
+        .accessibilityIdentifier("camera.flash")
+        .disabled(!supported || camera.isProcessing)
     }
 
     private func pillButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -694,7 +767,9 @@ struct SettingsSheetView: View {
                             Text(mode.rawValue).tag(mode)
                         }
                     }
-                    Text("打开 AR 构图后，Romy 会跟随单人调整倍率。点倍率改为手动，点「手动」恢复自动。圆圈变绿后按快门。")
+                    Text("长按人脸选主角，点「取消」恢复合影。点景别选择人物位置。跟着彩圈移动，变绿后按快门。手动切倍率后可点「手动」恢复自动。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("快门左边选人像风格，右边控制闪光灯。CCD 闪感只改变成片风格，不会自动打开闪光灯。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("取景与交互") {

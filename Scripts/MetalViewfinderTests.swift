@@ -21,12 +21,30 @@ final class MetalViewfinderTests: XCTestCase {
             return []
         }
         XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
-        let screen = XCUIScreen.main.screenshot()
+        // Guidance describes the input frame, not the display compositor.
+        // Wait only for non-black content. Do not choose the closest match,
+        // and compare the first visible frame at the original thresholds.
+        let start = ProcessInfo.processInfo.systemUptime
+        var screen = XCUIScreen.main.screenshot()
+        var pixels = try sample(screen.image)
+        while pixels.reduce(0, +) < pixels.count * 28 &&
+              ProcessInfo.processInfo.systemUptime - start < 12 {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            screen = XCUIScreen.main.screenshot()
+            pixels = try sample(screen.image)
+        }
+        print("Viewfinder sample", label, "mean", pixels.reduce(0, +) / max(1, pixels.count),
+              "after", ProcessInfo.processInfo.systemUptime - start)
         let file = XCTAttachment(data: screen.pngRepresentation, uniformTypeIdentifier: "public.png")
         file.name = label
         file.lifetime = .keepAlways
         add(file)
-        let cg = try XCTUnwrap(screen.image.cgImage)
+        XCTAssertGreaterThan(pixels.reduce(0, +), pixels.count * 28, "Preview stayed dark: " + label)
+        return pixels
+    }
+
+    private func sample(_ image: UIImage) throws -> [Int] {
+        let cg = try XCTUnwrap(image.cgImage)
         let width = 214
         let height = 463
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,

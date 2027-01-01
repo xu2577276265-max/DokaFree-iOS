@@ -227,6 +227,65 @@ final class DokaFreeUITests: XCTestCase {
     }
 
     @MainActor
+    func testCameraStylesAndSeparateFlash() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)), portraitGuide: "half")
+        XCTAssertTrue(app.staticTexts["camera.guidance.result"].waitForExistence(timeout: 60))
+        let styles = app.buttons["camera.styles"]
+        XCTAssertTrue(styles.waitForExistence(timeout: 15))
+        XCTAssertTrue(styles.label.contains("原胶片"))
+        let flash = app.buttons["camera.flash"]
+        XCTAssertFalse(flash.isEnabled)
+        styles.tap()
+        let ccd = app.buttons["CCD 闪感"]
+        XCTAssertTrue(ccd.waitForExistence(timeout: 10))
+        ccd.tap()
+        XCTAssertTrue(styles.label.contains("CCD 闪感"))
+        XCTAssertFalse(flash.isEnabled)
+        XCTAssertTrue(app.buttons["camera.film.doka_portrait"].isSelected)
+        snapshot("31-live-style")
+    }
+
+    @MainActor
+    func testStudioCompareApplyAndRestore() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)))
+        let open = app.buttons["studio.palette"]
+        XCTAssertTrue(open.waitForExistence(timeout: 50))
+        open.tap()
+        let apply = app.buttons["palette.apply"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 90), .completed)
+        for style in ["classic", "cream", "flash", "sunset", "cinema", "night"] {
+            let tile = app.buttons["palette.style." + style]
+            XCTAssertTrue(tile.exists, style)
+            XCTAssertTrue(tile.isEnabled)
+        }
+        let tile = app.buttons["palette.style.cinema"]
+        tile.tap()
+        XCTAssertTrue(tile.isSelected)
+        snapshot("32-style-palette")
+        apply.tap()
+        let restored = app.buttons["studio.films"]
+        let readyForSave = app.buttons["studio.save"]
+        let grade = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Doka 人像"),
+                                              object: restored)
+        XCTAssertEqual(XCTWaiter.wait(for: [grade], timeout: 80), .completed)
+        XCTAssertTrue(readyForSave.isEnabled)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "青橙电影")).firstMatch.exists)
+        snapshot("33-style-graded")
+        restored.tap()
+        let natural = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND identifier != %@", "原图直出", "camera.film.natural")).firstMatch
+        XCTAssertTrue(natural.waitForExistence(timeout: 10))
+        natural.tap()
+        let original = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "原图直出"),
+                                                 object: restored)
+        XCTAssertEqual(XCTWaiter.wait(for: [original], timeout: 25), .completed)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "青橙电影")).firstMatch.exists)
+    }
+
+    @MainActor
     func testCameraControlsWithoutALens() throws {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()

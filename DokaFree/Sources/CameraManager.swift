@@ -17,6 +17,7 @@ struct CapturedPhoto: Identifiable {
     var isImported = false
     var exposureEV = 0.0
     var autoRetouch = true
+    var finish: PortraitFinish = .classic
 
     var estimatedBytes: Int {
         func bytes(_ image: UIImage) -> Int {
@@ -37,6 +38,26 @@ final class CameraManager: NSObject, ObservableObject {
     @Published private(set) var cameraError: String?
     @Published private(set) var availableZoomSteps: [Double] = []
     @Published var selectedFilterId = "doka_portrait" { didSet { updatePreview() } }
+    @Published private(set) var portraitFinish: PortraitFinish = .classic {
+        didSet { updatePreview() }
+    }
+    var effectiveFinish: PortraitFinish {
+        selectedPhotographerId == "romy" ? portraitFinish.applicable(to: selectedFilterId) : .classic
+    }
+
+    func choosePortraitStyle(_ style: PortraitStyle) {
+        guard selectedPhotographerId == "romy" else { return }
+        if style != .classic && (selectedFilterId == "natural" || FilmPreset.byId(selectedFilterId).params.mono) {
+            selectedFilterId = "doka_portrait"
+        }
+        portraitFinish = PortraitFinish(style: style, strength: portraitFinish.strength)
+        showToast(style.caption)
+    }
+
+    func setPortraitStrength(_ amount: Double) {
+        guard amount.isFinite else { return }
+        portraitFinish.strength = min(1.0, max(0, amount))
+    }
     @Published var selectedPhotographerId = "romy" {
         didSet { resetComposition(); updatePreview() }
     }
@@ -81,6 +102,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
     @Published var enableHaptics = true
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
+    @Published private(set) var availableFlashModes: [AVCaptureDevice.FlashMode] = []
     @Published var composition: CompositionState = .initial
     @Published var shutterFlash = false
     @Published var toastMessage: String?
@@ -179,6 +201,7 @@ final class CameraManager: NSObject, ObservableObject {
         let autoRetouch: Bool
         let sceneLabel: String
         let score: Int
+        let finish: PortraitFinish
     }
 
     private struct Preview: Equatable {
@@ -190,6 +213,7 @@ final class CameraManager: NSObject, ObservableObject {
         let exposureEV: Double
         let showAR: Bool
         let framing: PortraitFraming
+        let finish: PortraitFinish
     }
 
     // Shared with the video output and MTKView. Never render under this lock.
@@ -207,11 +231,20 @@ final class CameraManager: NSObject, ObservableObject {
         let options = isReady ? Preview(generation: generation, frontCamera: frontCamera, ratio: aspectRatio,
                                         filterId: selectedFilterId, photographerId: selectedPhotographerId,
                                         exposureEV: exposureEV, showAR: showAR,
-                                        framing: portraitFraming) : nil
+                                        framing: portraitFraming, finish: effectiveFinish) : nil
         frameLock.lock()
         preview = options
         if options == nil { frame = nil }
         frameLock.unlock()
+        #if DEBUG && targetEnvironment(simulator)
+        if let sampleInput, sampleFrame != nil {
+            let cropped = pipeline.cropToAspect(CIImage(cgImage: sampleInput), ratio: aspectRatio)
+            let params = CompositionSolver.merge(base: FilmPreset.byId(selectedFilterId).params,
+                                                  extraEV: exposureEV, retouch: nil)
+            let film = selectedFilterId == "natural" ? cropped : pipeline.apply(to: cropped, params: params, includeGrain: false)
+            sampleFrame = pipeline.renderUIImage(pipeline.applyFinish(effectiveFinish, to: film))
+        }
+        #endif
     }
 
     private func refreshPortrait() {
@@ -329,6 +362,8 @@ final class CameraManager: NSObject, ObservableObject {
         #endif
         isReady = false
         availableZoomSteps = []
+        availableFlashModes = []
+        flashMode = .off
         updatePreview()
         resetComposition()
         analyzer.stopMotionUpdates()
@@ -382,6 +417,9 @@ final class CameraManager: NSObject, ObservableObject {
             _ = self.setZoom(switchLens && changed ? 1 : previousZoom, on: device, animated: false)
             let actual = Double(device.videoZoomFactor / self.wideReferenceZoom)
             if !self.session.isRunning { self.session.startRunning() }
+            let flashes: [AVCaptureDevice.FlashMode] = [.off, .auto, .on].filter {
+                self.photoOutput.supportedFlashModes.contains($0)
+            }
             let ready = self.session.isRunning && !self.session.isInterrupted &&
                 self.photoOutput.connection(with: .video)?.isActive == true &&
                 self.videoOutput.connection(with: .video)?.isActive == true
@@ -392,6 +430,7 @@ final class CameraManager: NSObject, ObservableObject {
                     return
                 }
                 self.availableZoomSteps = steps
+                self.availableFlashModes = flashes
                 self.frontCamera = isFront
                 self.zoomDisplayFactor = actual
                 self.isReady = true
@@ -585,7 +624,7 @@ final class CameraManager: NSObject, ObservableObject {
         let recipe = Recipe(date: Date(), filterId: selectedFilterId, photographerId: selectedPhotographerId,
                             ratio: aspectRatio, exposureEV: exposureEV, autoRetouch: autoRetouch,
                             sceneLabel: hasSubject ? composition.scene.rawValue : "未检测到主体",
-                            score: hasSubject ? composition.score : 0)
+                            score: hasSubject ? composition.score : 0, finish: effectiveFinish)
         let flash = flashMode
         if enableHaptics { shutterHaptic.impactOccurred() }
         withAnimation(.easeOut(duration: 0.14)) { shutterFlash = true }
@@ -614,7 +653,7 @@ final class CameraManager: NSObject, ObservableObject {
         isProcessing = true
         let recipe = Recipe(date: Date(), filterId: "natural", photographerId: selectedPhotographerId,
                             ratio: nil, exposureEV: 0, autoRetouch: autoRetouch,
-                            sceneLabel: "导入照片", score: 0)
+                            sceneLabel: "导入照片", score: 0, finish: .classic)
         processPhoto(recipe) { pipeline in pipeline.uprightOriginal(uiImage) }
     }
 
@@ -627,7 +666,8 @@ final class CameraManager: NSObject, ObservableObject {
                                                       photographerId: recipe.photographerId,
                                                       exposureEV: recipe.exposureEV,
                                                       autoRetouch: recipe.autoRetouch,
-                                                      portraitMetering: recipe.ratio != nil && recipe.photographerId == "romy") else {
+                                                      portraitMetering: recipe.ratio != nil && recipe.photographerId == "romy",
+                                                      finish: recipe.finish) else {
                     self.failProcessing("无法处理照片，请重试")
                     return
                 }
@@ -635,7 +675,7 @@ final class CameraManager: NSObject, ObservableObject {
                     id: UUID().uuidString, createdAt: recipe.date, originalImage: source, finalImage: final,
                     filterId: recipe.filterId, photographerId: recipe.photographerId,
                     sceneLabel: recipe.sceneLabel, score: recipe.score, isImported: recipe.ratio == nil,
-                    exposureEV: recipe.exposureEV, autoRetouch: recipe.autoRetouch
+                    exposureEV: recipe.exposureEV, autoRetouch: recipe.autoRetouch, finish: recipe.finish
                 )
                 DispatchQueue.main.async {
                     self.isProcessing = false
@@ -647,9 +687,21 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func regradePhoto(id: String, newFilterId: String) {
-        guard !isProcessing, let photo = album.first(where: { $0.id == id }),
-              photo.filterId != newFilterId else { return }
+    func stylePrints(_ photo: CapturedPhoto, film: String, strength: Double) async -> [PortraitStyle: UIImage] {
+        await withCheckedContinuation { response in
+            imageQueue.async { [pipeline] in
+                let prints = autoreleasepool {
+                    pipeline.styleThumbnails(for: photo, filterId: film, strength: strength)
+                }
+                response.resume(returning: prints)
+            }
+        }
+    }
+
+    func regradePhoto(id: String, newFilterId: String, finish newFinish: PortraitFinish? = nil) {
+        guard !isProcessing, let photo = album.first(where: { $0.id == id }) else { return }
+        let finish = (newFinish ?? photo.finish).applicable(to: newFilterId)
+        guard photo.filterId != newFilterId || photo.finish != finish else { return }
         isProcessing = true
         imageQueue.async { [weak self] in
             guard let self else { return }
@@ -657,7 +709,8 @@ final class CameraManager: NSObject, ObservableObject {
                 self.pipeline.grade(photo.originalImage, filterId: newFilterId,
                                     photographerId: photo.photographerId, exposureEV: photo.exposureEV,
                                     autoRetouch: photo.autoRetouch,
-                                    portraitMetering: !photo.isImported && photo.photographerId == "romy")
+                                    portraitMetering: !photo.isImported && photo.photographerId == "romy",
+                                    finish: finish)
             }
             DispatchQueue.main.async {
                 defer { self.isProcessing = false }
@@ -665,6 +718,7 @@ final class CameraManager: NSObject, ObservableObject {
                 guard let result else { self.showToast("调色失败，已保留原效果"); return }
                 var changed = photo
                 changed.filterId = newFilterId
+                changed.finish = finish
                 changed.finalImage = result
                 self.album[index] = changed
                 self.trimAlbum(keeping: id)
@@ -742,7 +796,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         } else {
             let base = FilmPreset.byId(options.filterId).params
             let params = CompositionSolver.merge(base: base, extraEV: options.exposureEV, retouch: nil)
-            image = pipeline.apply(to: cropped, params: params, includeGrain: false)
+            let film = pipeline.apply(to: cropped, params: params, includeGrain: false)
+            image = pipeline.applyFinish(options.finish, to: film)
         }
 
         frameLock.lock()
@@ -839,6 +894,7 @@ struct MetalPreviewView: UIViewRepresentable {
         let commandQueue: MTLCommandQueue?
         private weak var lastFrame: CIImage?
         private var lastSize: CGSize = .zero
+        private var lastSubmission = -Double.infinity
         private let inFlight = DispatchSemaphore(value: 2)
 
         init(camera: CameraManager) {
@@ -852,8 +908,11 @@ struct MetalPreviewView: UIViewRepresentable {
             // Capture and the display link run at independent rates. Submitting
             // the same frame repeatedly starves Vision on slower devices.
             let dstSize = view.drawableSize
-            guard let ciImage = camera.latestCIImage,
-                  ciImage !== lastFrame || dstSize != lastSize,
+            let now = ProcessInfo.processInfo.systemUptime
+            // A drawable submitted while the view was attaching can be lost
+            // or replaced. Refresh a stationary source at most twice a second.
+            guard view.window != nil, let ciImage = camera.latestCIImage,
+                  ciImage !== lastFrame || dstSize != lastSize || now - lastSubmission >= 0.5,
                   dstSize.width > 0, dstSize.height > 0,
                   ciImage.extent.width > 0, ciImage.extent.height > 0,
                   inFlight.wait(timeout: .now()) == .success else { return }
@@ -865,6 +924,7 @@ struct MetalPreviewView: UIViewRepresentable {
             cmd.addCompletedHandler { _ in slot.signal() }
             lastFrame = ciImage
             lastSize = dstSize
+            lastSubmission = now
 
             let scaleX = dstSize.width / ciImage.extent.width
             let scaleY = dstSize.height / ciImage.extent.height
