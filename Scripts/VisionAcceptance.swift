@@ -25,6 +25,58 @@ enum VisionAcceptance {
         return pixels
     }
 
+    // Use a detected face as an independent geometric reference for the matte.
+    // A spatially inverted or constant mask cannot pass the local checks.
+    static func checkSeparation(_ name: String) throws {
+        let frame = try image(name)
+        let input = CIImage(cgImage: frame)
+        let detector = VNDetectFaceRectanglesRequest()
+        try makeVisionHandler(frame).perform([detector])
+        let pipeline = FilmPipeline()
+        guard let face = detector.results?.max(by: { $0.boundingBox.height < $1.boundingBox.height }),
+              let mask = pipeline.personMatte(input) else {
+            throw CheckFailure(reason: "No native person boundary for \(name)")
+        }
+        let box = VNImageRectForNormalizedRect(face.boundingBox, frame.width, frame.height)
+        let center = box.insetBy(dx: box.width * 0.21, dy: box.height * 0.21).integral
+        func sample(_ image: CIImage, _ bounds: CGRect, side: Int) -> [UInt8] {
+            let square = image.cropped(to: bounds)
+                .transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+                .transformed(by: CGAffineTransform(scaleX: CGFloat(side) / bounds.width,
+                                                   y: CGFloat(side) / bounds.height))
+            var bytes = [UInt8](repeating: 0, count: side * side * 4)
+            bytes.withUnsafeMutableBytes { p in
+                pipeline.context.render(square, toBitmap: p.baseAddress!, rowBytes: 4 * side,
+                    bounds: CGRect(x: 0, y: 0, width: side, height: side),
+                    format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            }
+            return bytes
+        }
+        func mean(_ samples: [UInt8]) -> Double {
+            let sum = stride(from: 0, to: samples.count, by: 4).reduce(0) { $0 + Int(samples[$1]) }
+            return Double(sum) / Double(samples.count / 4) / 255
+        }
+        let confidence = mean(sample(mask, center, side: 24))
+        try require(confidence > 0.6, "Matte missed face in \(name) \(confidence)")
+        let effect = PortraitFinish(style: .flash, strength: 0.8)
+        let global = pipeline.applyFinish(effect, to: input)
+        let separated = pipeline.applyFinish(effect, to: input, matte: mask)
+        let a = sample(global, input.extent, side: 128)
+        let b = sample(separated, input.extent, side: 128)
+        let m = sample(mask, input.extent, side: 128)
+        var dark = 0, light = 0, foreground = 0, background = 0
+        for i in stride(from: 0, to: m.count, by: 4) {
+            let delta = (0..<3).reduce(0) { $0 + Int(b[i + $1]) - Int(a[i + $1]) }
+            if m[i] < 20 { dark += 1; background += delta }
+            if m[i] > 235 { light += 1; foreground += delta }
+        }
+        try require(min(dark, light) > 100, "Insufficient separated pixels in \(name)")
+        let fg = Double(foreground) / Double(3 * light)
+        let bg = Double(background) / Double(3 * dark)
+        print("Subject separation", name, confidence, light, dark, fg, bg)
+        try require(fg > 1 && bg < -1, "No measured CCD foreground and background contrast in \(name)")
+    }
+
     static func checkPortrait(_ name: String, standing: Bool, preview: Bool = false) throws {
         let pixels = try image(name)
         let handler: VNImageRequestHandler
@@ -146,6 +198,8 @@ enum VisionAcceptance {
         try checkPortrait("portrait.png", standing: false)
         try checkPortrait("standing.jpg", standing: true, preview: true)
         try checkPortrait("portrait.png", standing: false, preview: true)
+        try checkSeparation("portrait.png")
+        try checkSeparation("standing.jpg")
         try await checkText()
         print("Native Vision acceptance passed")
     }
