@@ -26,6 +26,7 @@ expected = {
     "night.jpg": ("夜景", "cinestill_800t,ilford_hp5"),
 }
 record = []
+shutter = []
 separation = []
 for n in range(1,4):
     contents = (src / ("pass-%d.txt" % n)).read_text(encoding="utf8")
@@ -35,6 +36,9 @@ for n in range(1,4):
     assert contents.count("Full body portrait.png faces 1 ankles false") == 2
     assert contents.count("Eye landmarks confirmed portrait.png") == 2
     assert contents.count("Moment check ") == 2
+    [(open_count, triggered)] = re.findall(r"Shutter sequence measured (\d+) of 20 open, decisions (\d+)", contents)
+    assert 9 <= int(open_count) <= 20 and int(triggered)==1 and contents.count("Native shutter ")==20
+    shutter.append(dict(frames=20,openEyes=int(open_count),triggers=int(triggered)))
     for crop in ("true", "false"):
         [quality] = re.findall(r"Moment check " + crop + r" eyes open quality ([0-9.]+) direction ", contents)
         assert 0 < float(quality) <= 1
@@ -84,6 +88,6 @@ for n in range(1,4):
     assert len(set(p["score"] for p in photos.values())) >= 3
     assert len(set(p["tags"] for p in photos.values())) == 4
     record.append(photos)
-data={"commit":commit,"run":run,"passes":record,"separation":separation}
+data={"commit":commit,"run":run,"passes":record,"separation":separation,"shutter":shutter}
 (job/"native-report.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
 print("Native Vision",run,commit,"verified rounds",len(record))

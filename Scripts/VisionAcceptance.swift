@@ -132,10 +132,70 @@ enum VisionAcceptance {
                     let detail = PortraitReadings.measure(pixels, face: face.box)
                     print("Face check", detail)
                     try require((detail.clarity ?? 0) >= 0.20, "Missed detail in the test portrait")
+                    if let eyes = face.eyes { try exerciseShutter(pixels, eyes: eyes) }
                 }
             }
             print("Eye landmarks confirmed", name)
         }
+    }
+
+    // Re-render a chart at small offsets. Re-detect the face, lids and detail
+    // from every image, never supplying an eye state to the decision code.
+    // Only the camera motion, timestamps and focus state are controlled.
+    static func exerciseShutter(_ portrait: CGImage, eyes: NormalizedPoint) throws {
+        let extent = CGRect(x: 0, y: 0, width: 384, height: 512)
+        let source = CIImage(cgImage: portrait)
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let background = CIImage(color: CIColor(red: 0.35, green: 0.35, blue: 0.35)).cropped(to: extent)
+        let dx = extent.midX - CGFloat(eyes.x) * source.extent.width
+        let dy = extent.height * 0.72 - (1 - CGFloat(eyes.y)) * source.extent.height
+        var trigger = PortraitTrigger()
+        var stability = PortraitStability()
+        var readiness = PortraitReadiness()
+        var planner = PortraitPlanner()
+        var open = 0, fires = 0, countdown = Set<Int>()
+        trigger.arm(at: 0)
+        for i in 0..<20 {
+            let now = Double(i) * 0.20
+            let offset = CGFloat([0, 1, 0, -1][i % 4])
+            let chart = source.transformed(by: CGAffineTransform(translationX: dx.rounded() + offset,
+                                                                   y: dy.rounded()))
+                .composited(over: background).cropped(to: extent)
+            guard let bitmap = context.createCGImage(chart, from: extent) else {
+                throw CheckFailure(reason: "Cannot render the native portrait sequence")
+            }
+            let handler = makeVisionHandler(bitmap)
+            let detector = VNDetectFaceRectanglesRequest()
+            try handler.perform([detector])
+            let measured = PortraitVision.measure(faces: detector.results ?? [], framing: .half,
+                                                  imageSize: extent.size) { request in
+                do { try handler.perform([request]); return true }
+                catch { return false }
+            }
+            guard let face = measured.faces.first, measured.faces.count == 1 else {
+                throw CheckFailure(reason: "Expected one subject in native shutter test at frame \(i)")
+            }
+            let field = PortraitReadings.measure(bitmap, face: face.box)
+            let plan = planner.plan(face: face.box, hints: PoseHints(facing: face.facing),
+                                    field: field, others: [], preference: .automatic)
+            var state = PortraitGuide.evaluate(faces: measured.faces, body: measured.body,
+                                                framing: .half, tiltDeg: 0, placement: plan.placement)
+            state.detectedFaces = measured.faces.map(\.box)
+            readiness.apply(&state, eyes: face.lids, reading: field, rotation: 0,
+                            validLevel: true, obstructed: !plan.obstacle.isEmpty)
+            let result = stability.update(state, at: now)
+            if result.portraitEyesOpen { open += 1 }
+            let step = trigger.update(result, at: now, fresh: true, focusing: false)
+            if case .countdown(let n) = step { countdown.insert(n) }
+            if step == .fire {
+                try require(result.locked && result.portraitEyesOpen && now >= 1.88, "Premature shutter")
+                fires += 1
+            }
+            print("Native shutter", i, face.lids, result.cue, step, field.clarity ?? -1)
+        }
+        print("Shutter sequence measured", open, "of 20 open, decisions", fires)
+        try require(countdown == Set([1, 2]) && fires == 1 && !trigger.armed,
+                    "Apple Vision did not reach a single stable shutter decision")
     }
 
     static func checkText() async throws {
