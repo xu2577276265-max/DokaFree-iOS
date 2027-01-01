@@ -19,6 +19,8 @@ final class VisionAnalyzer: @unchecked Sendable {
         var subject: NormalizedPoint?
         var tilt: Double?
         var faceCount = 0
+        var pin: PortraitPin?
+        var placement: PortraitPlacement = .automatic
     }
 
     // The source is immutable. Tracking stays on the serial queue and the
@@ -67,11 +69,14 @@ final class VisionAnalyzer: @unchecked Sendable {
         motionManager.stopDeviceMotionUpdates()
     }
 
-    func resetTracking() {
+    func resetTracking(pin: CGRect? = nil, placement: PortraitPlacement = .automatic, delay: Double = 0) {
         let request = gate.withLock { () -> VNRequest? in
             guard session != nil else { return nil }
-            session = Session()
-            nextAnalysis = .now()
+            let next = Session()
+            if let pin { next.pin = PortraitPin(box: pin) }
+            next.placement = placement
+            session = next
+            nextAnalysis = .now() + max(0, delay)
             return activeRequest
         }
         request?.cancel()
@@ -169,8 +174,27 @@ final class VisionAnalyzer: @unchecked Sendable {
         let faceRequest = VNDetectFaceRectanglesRequest()
         let facesOK = stats.hasDetail && perform(faceRequest, on: handler, for: frame)
         if portrait {
+            let detections = facesOK ? (faceRequest.results ?? []) : []
+            let visible = detections.compactMap { face in PortraitVision.viewfinderBox(face).map { (face, $0) } }
+            let boxes = visible.map { $0.1 }
+            var subjects = detections
+            if var pin = tracking.pin {
+                let index = pin.match(boxes)
+                tracking.pin = pin
+                guard let index else {
+                    // No fallback to another person's body, even in full-length mode.
+                    tracking.subject = nil
+                    var held = CompositionState.initial
+                    held.scene = .portrait
+                    held.detectedFaces = boxes
+                    held.pinLost = pin.lost
+                    held.cue = pin.lost ? "人物已离开，长按人脸重新选择" : "正在寻找选中的人…"
+                    return held
+                }
+                subjects = [visible[index].0]
+            }
             let measurements = PortraitVision.measure(
-                faces: facesOK ? (faceRequest.results ?? []) : [], framing: frame.framing
+                faces: subjects, framing: frame.framing
             ) { request in
                 stats.hasDetail && self.perform(request, on: handler, for: frame)
             }
@@ -181,7 +205,9 @@ final class VisionAnalyzer: @unchecked Sendable {
             tracking.tilt = tilt
             var result = PortraitGuide.evaluate(faces: measurements.faces, body: measurements.body,
                                                 framing: frame.framing, tiltDeg: tilt,
-                                                elevationDeg: frame.elevation)
+                                                elevationDeg: frame.elevation, placement: tracking.placement)
+            result.detectedFaces = boxes
+            result.pinnedFace = tracking.pin?.box
             if result.hasSubject {
                 let point = result.subject
                 if let previous = tracking.subject, tracking.faceCount == result.portraitFaceCount,

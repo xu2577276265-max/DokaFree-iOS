@@ -1,5 +1,50 @@
 import PhotosUI
 import SwiftUI
+import UIKit
+
+/// Keep both gestures in the exact coordinate space of the visible image.
+/// A long press never fires the ordinary focus action on release.
+private struct FinderTouches: UIViewRepresentable {
+    let canSelect: Bool
+    let tap: (CGPoint) -> Void
+    let select: (CGPoint) -> Void
+
+    func makeCoordinator() -> Handler { Handler(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let handler = context.coordinator
+        let tap = UITapGestureRecognizer(target: handler, action: #selector(Handler.focus(_:)))
+        let hold = UILongPressGestureRecognizer(target: handler, action: #selector(Handler.choose(_:)))
+        hold.minimumPressDuration = 0.42
+        hold.allowableMovement = 18
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(hold)
+        view.isAccessibilityElement = true
+        view.accessibilityIdentifier = "camera.viewfinder"
+        view.accessibilityTraits = .image
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.actions = self
+        view.accessibilityLabel = canSelect ? "取景画面，点按对焦，长按人脸选主角" : "取景画面，点按对焦"
+    }
+
+    final class Handler: NSObject {
+        var actions: FinderTouches
+        init(_ actions: FinderTouches) { self.actions = actions }
+        @objc func focus(_ gesture: UITapGestureRecognizer) {
+            actions.tap(gesture.location(in: gesture.view))
+        }
+        @objc func choose(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, actions.canSelect else { return }
+            actions.select(gesture.location(in: gesture.view))
+        }
+    }
+}
 
 extension Color {
     init(hex: UInt32) {
@@ -177,9 +222,8 @@ struct ContentView: View {
                 if hasViewfinder {
                     viewfinderImage
                         .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { tap in
+                    FinderTouches(canSelect: camera.showAR && camera.selectedPhotographerId == "romy") { point in
                             guard width > 0, height > 0 else { return }
-                            let point = tap.location
                             focusPoint = point
                             camera.focus(at: CGPoint(
                                 x: max(0, min(1, point.y / height)),
@@ -188,7 +232,10 @@ struct ContentView: View {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
                                 if focusPoint == point { focusPoint = nil }
                             }
-                        })
+                    } select: { point in
+                        guard width > 0, height > 0 else { return }
+                        camera.pinPortrait(at: CGPoint(x: point.x / width, y: point.y / height))
+                    }
                     AROverlayView(state: camera.composition, showGrid: camera.showGrid, showAR: camera.showAR)
                     if let point = focusPoint {
                         Circle().stroke(.yellow, lineWidth: 1.5)
@@ -262,18 +309,38 @@ struct ContentView: View {
                 }
                 .accessibilityIdentifier("portrait.\(mode.rawValue)")
             }
+            Section("主角位置") {
+                ForEach(PortraitPlacement.allCases, id: \.self) { placement in
+                    Button { camera.portraitPlacement = placement } label: {
+                        if camera.portraitPlacement == placement {
+                            Label(placement.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(placement.rawValue)
+                        }
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "person.crop.rectangle")
-                Text(camera.portraitFraming.rawValue)
+                Text(camera.portraitFraming.rawValue + placementLabel)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
             }
             .foregroundColor(.white).padding(.horizontal, 11).frame(height: 31)
             .background(.black.opacity(0.64), in: Capsule())
             .frame(minHeight: 42)
         }
-        .accessibilityLabel("人像构图，\(camera.portraitFraming.rawValue)")
+        .accessibilityLabel("人像构图，\(camera.portraitFraming.rawValue)，\(camera.portraitPlacement.rawValue)")
         .accessibilityIdentifier("camera.portraitMode")
+    }
+
+    private var placementLabel: String {
+        switch camera.portraitPlacement {
+        case .automatic: return ""
+        case .center: return " · 中"
+        case .left: return " · 左"
+        case .right: return " · 右"
+        }
     }
 
     private func portraitStatus(_ state: CompositionState) -> String {
@@ -294,8 +361,17 @@ struct ContentView: View {
                         .background(.black.opacity(0.6), in: Capsule())
                         .accessibilityIdentifier(state.hasSubject ? "camera.guidance.result" : "camera.guidance.searching")
                         .accessibilityValue(fullLengthStatus(state))
-                    Spacer()
+                    Spacer(minLength: 2)
                     if portrait {
+                        if camera.hasPortraitPin {
+                            Button("取消") { camera.clearPortraitPin() }
+                                .padding(.horizontal, 9).frame(height: 30)
+                                .foregroundStyle(.yellow)
+                                .background(.black.opacity(0.65), in: Capsule())
+                                .frame(minHeight: 42)
+                                .accessibilityLabel("取消主角锁定")
+                                .accessibilityIdentifier("camera.unpin")
+                        }
                         portraitMode
                     } else if state.recommendedFilterId != camera.selectedFilterId {
                         let film = FilmPreset.byId(state.recommendedFilterId)

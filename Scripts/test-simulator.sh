@@ -64,7 +64,7 @@ xcodebuild "${build_args[@]}" -resultBundlePath "$work/Tests.xcresult" test-with
 # began. Never resume after an assertion failure or mix partial results.
 if [[ "$status" != 0 && "$pass" == 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] &&
     grep -Eq 'Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.' "$out/tests.txt" &&
-    grep -Fq 'Executed 40 tests, with 0 failures' "$out/tests.txt" &&
+    grep -Eq 'Executed ([4-9][0-9]|[1-9][0-9]{2,}) tests, with 0 failures' "$out/tests.txt" &&
     ! grep -Eq "Test Case '.*DokaFreeUITests\.|Test Case '.*' failed|XCTAssert.*failed" "$out/tests.txt"; then
     cp "$out/tests.txt" "$out/first-startup.txt"
     echo "::warning::UI test runner failed before discovery. Preserved first-startup.txt. Starting a complete first pass."
@@ -87,7 +87,8 @@ if [[ $status -eq 0 ]]; then
     for image in 01-analysis 02-recommended-film 03-ocr 04-film-menu \
         05-film-prints 06-photographers 07-composition 08-camera-controls \
         09-portrait 10-landscape 11-night 12-portrait-guide 13-portrait-framing \
-        14-portrait-close 15-portrait-full 16-portrait-print 17-portrait-standing 18-portrait-settings; do
+        14-portrait-close 15-portrait-full 16-portrait-print 17-portrait-standing 18-portrait-settings \
+        29-subject-pin; do
         if [[ ! -s "$out/screens/$image.png" ]]; then
             echo "::error::Missing screenshot $image"
             status=1

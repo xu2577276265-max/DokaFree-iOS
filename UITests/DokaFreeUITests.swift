@@ -172,6 +172,35 @@ final class DokaFreeUITests: XCTestCase {
     }
 
     @MainActor
+    func testPinChangePlacementAndRelease() throws {
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: source.path)), portraitGuide: "half")
+        let result = app.staticTexts["camera.guidance.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 60))
+        let finder = app.descendants(matching: .any).matching(identifier: "camera.viewfinder").firstMatch
+        XCTAssertTrue(finder.waitForExistence(timeout: 10))
+        // Public sample's nose, accounting for the 3:4 center crop.
+        finder.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.24)).press(forDuration: 0.7)
+        let release = app.buttons["camera.unpin"]
+        XCTAssertTrue(release.waitForExistence(timeout: 10))
+        XCTAssertTrue(result.waitForExistence(timeout: 45))
+        let mode = app.buttons["camera.portraitMode"]
+        mode.tap()
+        let right = app.buttons["人物靠右"]
+        XCTAssertTrue(right.waitForExistence(timeout: 10))
+        right.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 45))
+        XCTAssertTrue(mode.label.contains("人物靠右"))
+        XCTAssertTrue(release.exists)
+        XCTAssertTrue(app.staticTexts["camera.guidance.cue"].label.contains("右"))
+        snapshot("29-subject-pin")
+        release.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 45))
+        XCTAssertFalse(release.exists)
+        XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
+    }
+
+    @MainActor
     func testFullLengthPortraitWithFeetVisible() throws {
         #if targetEnvironment(simulator)
         let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "standing", withExtension: "jpg"))

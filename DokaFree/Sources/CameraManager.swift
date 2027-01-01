@@ -45,14 +45,15 @@ final class CameraManager: NSObject, ObservableObject {
     }
     @Published var zoomDisplayFactor = 1.0
     @Published var exposureEV = 0.0 { didSet { updatePreview() } }
+    @Published var portraitPlacement: PortraitPlacement = .automatic {
+        didSet { refreshPortrait() }
+    }
+    private var pinAnchor: CGRect?
+    var hasPortraitPin: Bool { pinAnchor != nil }
     @Published var portraitFraming: PortraitFraming = .half {
         didSet {
             UserDefaults.standard.set(portraitFraming.rawValue, forKey: "doka_portrait_framing")
-            resetComposition()
-            updatePreview()
-            #if DEBUG && targetEnvironment(simulator)
-            if sampleInput != nil { analyzePortraitSample() }
-            #endif
+            refreshPortrait()
         }
     }
     @Published var showAR = true {
@@ -61,9 +62,13 @@ final class CameraManager: NSObject, ObservableObject {
             updatePreview()
             if isReady && showAR {
                 analyzer.startMotionUpdates()
+                analyzer.resetTracking(placement: portraitPlacement)
             } else {
                 analyzer.stopMotionUpdates()
             }
+            #if DEBUG && targetEnvironment(simulator)
+            if showAR && sampleInput != nil { analyzePortraitSample() }
+            #endif
         }
     }
     @Published var showGrid = true
@@ -141,7 +146,7 @@ final class CameraManager: NSObject, ObservableObject {
         sampleGeneration += 1
         sampleObservations = 0
         analyzer.startMotionUpdates()
-        analyzer.resetTracking()
+        analyzer.resetTracking(pin: pinAnchor, placement: portraitPlacement)
         deliverSampleFrame(generation: sampleGeneration)
     }
 
@@ -209,12 +214,39 @@ final class CameraManager: NSObject, ObservableObject {
         frameLock.unlock()
     }
 
-    private func resetComposition() {
+    private func refreshPortrait() {
+        resetComposition(pin: pinAnchor)
+        updatePreview()
+        #if DEBUG && targetEnvironment(simulator)
+        if showAR && sampleInput != nil { analyzePortraitSample() }
+        #endif
+    }
+
+    func pinPortrait(at point: CGPoint) {
+        guard showAR, selectedPhotographerId == "romy", !isProcessing else { return }
+        guard let face = PortraitPin.touched(point, in: composition.detectedFaces) else {
+            showToast("请长按画面中清晰的人脸")
+            return
+        }
+        pinAnchor = face
+        refreshPortrait()
+        focus(at: CGPoint(x: face.midY, y: 1 - face.midX))
+        if enableHaptics { lockHaptic.impactOccurred() }
+        showToast("已选中主角 · 点「取消」恢复合影")
+    }
+
+    func clearPortraitPin() {
+        pinAnchor = nil
+        refreshPortrait()
+    }
+
+    private func resetComposition(pin: CGRect? = nil, delay: Double = 0) {
+        pinAnchor = pin
         zoomPlan = PortraitZoom()
         stopSpeaking()
         wasLocked = false
         stability = PortraitStability()
-        if isReady { analyzer.resetTracking() }
+        if isReady { analyzer.resetTracking(pin: pin, placement: portraitPlacement, delay: delay) }
         composition = .initial
     }
 
@@ -364,7 +396,10 @@ final class CameraManager: NSObject, ObservableObject {
                 self.zoomDisplayFactor = actual
                 self.isReady = true
                 self.updatePreview()
-                if self.showAR { self.analyzer.startMotionUpdates() }
+                if self.showAR {
+                    self.analyzer.startMotionUpdates()
+                    self.analyzer.resetTracking(placement: self.portraitPlacement)
+                }
                 if !changed && switchLens { self.showToast("无法切换镜头，已保留当前镜头") }
             }
         }
@@ -473,8 +508,15 @@ final class CameraManager: NSObject, ObservableObject {
             savePrefs()
             showToast("手动变焦 · 点倍率旁的「手动」恢复自动")
         }
+        let projected = pinAnchor.flatMap {
+            PortraitPin(box: $0).projected(from: zoomDisplayFactor, to: displayFactor)
+        }
+        if pinAnchor != nil && projected == nil {
+            showToast("主角会出框，请先移到画面中间")
+            return
+        }
         zoomSettlesAt = ProcessInfo.processInfo.systemUptime + 0.85
-        resetComposition()
+        resetComposition(pin: projected, delay: 0.85)
         let token = generation
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice,
@@ -719,6 +761,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                   self.selectedPhotographerId == options.photographerId, self.aspectRatio == options.ratio else { return }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= self.zoomSettlesAt else { return }
+            if let box = observation.pinnedFace, self.pinAnchor != nil { self.pinAnchor = box }
             if options.photographerId == "romy", self.autoPortraitZoom,
                !self.isProcessing, !self.isSaving,
                let step = self.zoomPlan.next(observation, framing: options.framing,

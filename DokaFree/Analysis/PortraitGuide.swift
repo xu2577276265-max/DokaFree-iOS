@@ -9,6 +9,70 @@ enum PortraitFraming: String, CaseIterable, Sendable {
     case full = "全身"
 }
 
+enum PortraitPlacement: String, CaseIterable, Sendable {
+    case automatic = "自动"
+    case center = "居中"
+    case left = "人物靠左"
+    case right = "人物靠右"
+}
+
+/// Short-lived geometry only. Never build or store a face identity. A missed
+/// detection suspends guidance instead of handing it over to a bystander.
+struct PortraitPin {
+    private(set) var box: CGRect
+    private var velocity = CGPoint.zero
+    private(set) var missed = 0
+    var lost: Bool { missed >= 5 }
+
+    init(box: CGRect) { self.box = box }
+
+    static func touched(_ point: CGPoint, in boxes: [CGRect]) -> CGRect? {
+        let candidates = boxes.filter {
+            $0.width > 0 && $0.height > 0 &&
+                $0.insetBy(dx: -min(0.028, $0.width * 0.25), dy: -min(0.024, $0.height * 0.2))
+                    .contains(point)
+        }
+        return candidates.min {
+            hypot($0.midX - point.x, $0.midY - point.y) < hypot($1.midX - point.x, $1.midY - point.y)
+        }
+    }
+
+    func projected(from current: Double, to next: Double) -> CGRect? {
+        guard current > 0, next > 0, current.isFinite, next.isFinite else { return nil }
+        let scale = CGFloat(next / current)
+        let nextBox = CGRect(x: 0.5 + (box.minX - 0.5) * scale, y: 0.5 + (box.minY - 0.5) * scale,
+                             width: box.width * scale, height: box.height * scale)
+        return CGRect(x: 0, y: 0, width: 1, height: 1).contains(nextBox) ? nextBox : nil
+    }
+
+    mutating func match(_ boxes: [CGRect]) -> Int? {
+        guard !lost, box.width > 0, box.height > 0 else { return nil }
+        let expected = box.offsetBy(dx: velocity.x, dy: velocity.y)
+        let reach = max(0.043, min(0.135, box.height * 0.6))
+        var ranked = [(index: Int, cost: CGFloat)]()
+        for (index, candidate) in boxes.enumerated() {
+            let scale = candidate.height / box.height
+            let width = candidate.width / box.width
+            let delta = hypot(candidate.midX - expected.midX, candidate.midY - expected.midY)
+            guard (0.67...1.48).contains(scale), (0.56...1.65).contains(width), delta < reach else { continue }
+            let cost = delta / reach + abs(1 - scale) * 0.72 + abs(1 - width) * 0.26
+            ranked.append((index, cost))
+        }
+        ranked.sort { $0.cost < $1.cost }
+        guard let best = ranked.first, best.cost <= 1.02,
+              ranked.count == 1 || ranked[1].cost - best.cost > 0.17 else {
+            missed += 1
+            velocity = .zero
+            return nil
+        }
+        let next = boxes[best.index]
+        velocity = CGPoint(x: (next.midX - box.midX) * 0.60, y: (next.midY - box.midY) * 0.60)
+        missed = 0
+        box = next
+        return best.index
+    }
+}
+
 /// Top-left origin, relative to the visible camera crop. A missing landmark
 /// is never replaced with a guessed eye position.
 struct PortraitFace: Equatable, Sendable {
@@ -37,7 +101,8 @@ enum PortraitGuide {
     private static let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     static func evaluate(faces: [PortraitFace], body: PortraitBody?,
-                         framing: PortraitFraming, tiltDeg: Double, elevationDeg: Double? = nil) -> CompositionState {
+                  framing: PortraitFraming, tiltDeg: Double, elevationDeg: Double? = nil,
+                  placement: PortraitPlacement = .automatic) -> CompositionState {
         var state = CompositionState.initial
         state.scene = .portrait
         state.tiltDeg = tiltDeg.isFinite ? min(180, max(-180, tiltDeg)) : 0
@@ -92,7 +157,7 @@ enum PortraitGuide {
                 + (state.portraitTracksEyes ? 0 : largest * 0.10)
         }
         let targetY = upper <= lower ? min(lower, max(upper, idealY)) : idealY
-        let targetX = group ? 0.50 : horizontalTarget(for: point.x, width: Double(bounds.width))
+        let targetX = group ? 0.50 : horizontalTarget(for: point.x, width: Double(bounds.width), placement: placement)
         state.target = NormalizedPoint(x: targetX, y: min(0.94, max(0.06, targetY)))
 
         let dx = targetX - point.x
@@ -151,12 +216,17 @@ enum PortraitGuide {
         return !visible.isNull && visible.width >= 0.015 && visible.height >= 0.025
     }
 
-    private static func horizontalTarget(for x: Double, width: Double) -> Double {
+    private static func horizontalTarget(for x: Double, width: Double, placement: PortraitPlacement) -> Double {
         // Blend the centre and thirds rather than jumping a sixth of the
         // frame when a face crosses the boundary. Wide faces stay centred.
         let weight = min(1, max(0, (abs(x - 0.5) - 0.065) / 0.05))
         let offset = min(1.0 / 6, max(0, (0.88 - width) * 0.5))
-        return 0.5 + (x < 0.5 ? -1 : 1) * offset * weight
+        switch placement {
+        case .center: return 0.5
+        case .left: return 0.5 - offset
+        case .right: return 0.5 + offset
+        case .automatic: return 0.5 + (x < 0.5 ? -1 : 1) * offset * weight
+        }
     }
 }
 

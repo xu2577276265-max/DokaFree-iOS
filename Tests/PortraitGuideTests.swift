@@ -3,6 +3,50 @@ import XCTest
 @testable import DokaFree
 
 final class PortraitGuideTests: XCTestCase {
+    func testPinFollowsSelectedPersonDespiteOrderAndSize() throws {
+        let a = face(0.33, 0.27, height: 0.17).box
+        let b = face(0.68, 0.30, height: 0.29).box
+        let hit = try XCTUnwrap(PortraitPin.touched(CGPoint(x: 0.34, y: 0.28), in: [b, a]))
+        XCTAssertEqual(hit, a)
+        XCTAssertNil(PortraitPin.touched(CGPoint(x: 0.02, y: 0.8), in: [a, b]))
+        var pin = PortraitPin(box: hit)
+        XCTAssertEqual(pin.match([b, a]), 1)
+        XCTAssertEqual(pin.match([a.offsetBy(dx: 0.03, dy: 0), b]), 0)
+        XCTAssertNil(pin.match([b]))
+        XCTAssertEqual(pin.match([b, a.offsetBy(dx: 0.055, dy: 0.02)]), 1)
+        XCTAssertFalse(pin.lost)
+    }
+
+    func testPinSuspendsOnAmbiguityAndNeverReassignsAfterLoss() {
+        let a = face().box
+        var pin = PortraitPin(box: a)
+        XCTAssertNil(pin.match([a.offsetBy(dx: -0.025, dy: 0), a.offsetBy(dx: 0.025, dy: 0)]))
+        XCTAssertFalse(pin.lost)
+        for _ in 0..<4 { XCTAssertNil(pin.match([])) }
+        XCTAssertTrue(pin.lost)
+        XCTAssertNil(pin.match([a]))
+    }
+
+    func testPinReprojectsAroundOpticalCenterAndRefusesAnUnsafeZoom() throws {
+        let pin = PortraitPin(box: face(0.54, 0.46, height: 0.14).box)
+        let projected = try XCTUnwrap(pin.projected(from: 1, to: 2))
+        XCTAssertEqual(projected.midX, 0.58, accuracy: 0.001)
+        XCTAssertEqual(projected.height, 0.28, accuracy: 0.001)
+        XCTAssertNil(PortraitPin(box: face(0.2).box).projected(from: 1, to: 2))
+        XCTAssertNil(pin.projected(from: 0, to: 2))
+    }
+
+    func testThirdsDoNotOverrideGroupProtection() {
+        func target(_ placement: PortraitPlacement, _ faces: [PortraitFace]) -> Double {
+            PortraitGuide.evaluate(faces: faces, body: nil, framing: .half,
+                                   tiltDeg: 0, placement: placement).target.x
+        }
+        XCTAssertEqual(target(.left, [face()]), 1.0/3, accuracy: 0.001)
+        XCTAssertEqual(target(.right, [face()]), 2.0/3, accuracy: 0.001)
+        XCTAssertEqual(target(.center, [face(0.28)]), 0.5)
+        XCTAssertEqual(target(.left, [face(0.32), face(0.72)]), 0.5)
+    }
+
     func testSilhouetteCanGuideDistanceButNeverCertifiesAnkles() throws {
         let person = face(0.5, 0.22, height: 0.09)
         let box = CGRect(x: 0.34, y: 0.15, width: 0.32, height: 0.7)

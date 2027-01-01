@@ -52,7 +52,8 @@ struct AROverlayView: View {
                                 corners.addLine(to: CGPoint(x: x, y: y + dy * length))
                             }
                         }
-                        ctx.stroke(corners, with: .color(state.locked ? emerald : .white.opacity(0.78)),
+                        let outline = state.pinnedFace == nil ? Color.white.opacity(0.78) : amber
+                        ctx.stroke(corners, with: .color(state.locked ? emerald : outline),
                                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                     }
                     if state.portraitTracksEyes && !state.locked {

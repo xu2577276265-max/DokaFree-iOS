@@ -7,18 +7,23 @@ enum PortraitVision {
     private static let imageBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
     private typealias Joint = VNHumanBodyPoseObservation.JointName
 
+    static func viewfinderBox(_ face: VNFaceObservation) -> CGRect? {
+        let rect = face.boundingBox
+        guard face.confidence >= 0.45, rect.width > 0, rect.height > 0,
+              rect.midX.isFinite, rect.midY.isFinite else { return nil }
+        let box = CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
+            .intersection(imageBounds)
+        guard box.width >= 0.015, box.height >= 0.025 else { return nil }
+        return box
+    }
+
     static func measure(
         faces: [VNFaceObservation],
         framing: PortraitFraming,
         perform: (VNRequest) -> Bool
     ) -> (faces: [PortraitFace], body: PortraitBody?) {
         let visible = faces.compactMap { face -> (observation: VNFaceObservation, box: CGRect)? in
-            let rect = face.boundingBox
-            guard face.confidence >= 0.45, rect.width > 0, rect.height > 0,
-                  rect.midX.isFinite, rect.midY.isFinite else { return nil }
-            let box = CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
-                .intersection(imageBounds)
-            guard box.width >= 0.015, box.height >= 0.025 else { return nil }
+            guard let box = viewfinderBox(face) else { return nil }
             return (face, box)
         }.sorted { a, b in
             let lhs = a.box.width * a.box.height
