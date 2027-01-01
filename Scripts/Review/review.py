@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 
 from source_identity import same_app
+from compact import bundle
 
 BUILD = Path("build").resolve()
 HERE = Path(__file__).resolve().parent
@@ -27,6 +28,7 @@ ARTIFACTS = {
     "verification": "DokaFree-verification", "repeat": "DokaFree-repeat-tests",
     "native": "DokaFree-native-vision", "photos": "DokaFree-photos",
     "picker": "DokaFree-picker", "metal": "DokaFree-metal",
+    "sequence": "DokaFree-sequence", "fullsize": "DokaFree-fullsize",
 }
 SYSTEMS = {"ios26": [], "ios27": ["--ios27"], "compat": ["--compat"], "up": ["--upgrade"]}
 
@@ -159,7 +161,8 @@ def main():
                 notices = []
             print("Queue diagnostic", number, item.get("labels"), item.get("created_at"), item.get("completed_at"),
                   [n["message"][:260] for n in notices])
-    assert not set(config) - set(SYSTEMS) - {"package", "nativeArm", "photos", "picker", "metal"}
+    assert not set(config) - set(SYSTEMS) - {"package", "nativeArm", "nativeIntel", "photos", "picker",
+                                            "metal", "sequence", "fullsize"}
     OUT.mkdir(parents=True)
     GALLERY.mkdir()
     primary = str(config.pop("package"))
@@ -172,7 +175,7 @@ def main():
     for tag, run in inputs.items():
         print("Checking source and digest", tag, run, flush=True)
         keys = ["iphone", "xcode", "verification", "repeat"] if tag in SYSTEMS else [
-            "native" if tag == "nativeArm" else tag]
+            "native" if tag in ("nativeArm", "nativeIntel") else tag]
         commits[run], _ = retrieve(run, keys, token)
     assert primary in commits
     main_sha = commits[primary]
@@ -187,17 +190,17 @@ def main():
                 for path in sorted((directory / "verification/screens").glob("[0-9][0-9]-*.png")):
                     save_gallery(path)
         else:
-            part = "native" if tag == "nativeArm" else tag
-            check(part, run, commits[run] if tag == "nativeArm" else primary)
+            part = "native" if tag in ("nativeArm", "nativeIntel") else tag
+            check(part, run, commits[run] if part == "native" else primary)
             record = read(directory / (part + "-report.json"))
-            if tag == "nativeArm":
+            if part == "native":
                 host = (directory / "native/host.txt").read_text().splitlines()
-                assert host[0] == "arm64" and host[1].startswith("26.")
+                assert host[0] == ("arm64" if tag == "nativeArm" else "x86_64") and host[1].startswith("26.")
                 record["host"] = host
             elif tag == "photos":
                 for case in record["passes"][0]:
                     save_gallery(directory / "photos" / case["screenshot"])
-            elif tag in ("picker", "metal"):
+            elif tag in ("picker", "metal", "sequence"):
                 for path in sorted((directory / part / "pass-1").glob("[0-9][0-9]-*.png")):
                     save_gallery(path)
             result[tag] = record
@@ -206,6 +209,7 @@ def main():
     assert len(hashes) <= 1
     result["screens"] = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in GALLERY.glob("*.png")}
     save(OUT / "report.json", result)
+    bundle(result, OUT, GALLERY, BUILD / ("run-" + primary) / "iphone/DokaFree-unsigned.ipa")
     # Each line is a separate, readable record. The desktop needs no binary download.
     for key, obj in result.items():
         print("DOKA_RESULT", key, json.dumps(obj, ensure_ascii=False, separators=(",", ":")))

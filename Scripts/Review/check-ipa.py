@@ -40,6 +40,13 @@ def check(path, kind):
             if info['CFBundleShortVersionString'] >= '1.2.0':
                 for api in (b'VNDetectHumanBodyPoseRequest', b'VNDetectFaceLandmarksRequest'):
                     assert api in exe,api
+            if info['CFBundleShortVersionString'] == '1.4.0':
+                assert info['CFBundleVersion'] == '6'
+                # Short Swift literals can be encoded as instruction operands.
+                # Verify the cube name from the matching source archive instead.
+                for api in (b'VNGeneratePersonSegmentationRequest', b'CIDissolveTransition'):
+                    assert api in exe,api
+                assert b'DOKA_TEST_METAL' not in exe
             for disallowed in (b'doka_watermark',b'DOKA_UI_TEST_PHOTO',b'DOKA_GUIDE_SAMPLE',b'XCTestConfigurationFilePath',b'DOKA FREE \xc2\xb7',b'http://',b'https://'):
                 assert disallowed not in exe,disallowed
         version=info['CFBundleShortVersionString']

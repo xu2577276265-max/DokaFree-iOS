@@ -18,7 +18,7 @@ source = subprocess.check_output(["git", "rev-parse", commit, commit + ":DokaFre
     commit + ":UITests"], text=True).splitlines()
 assert (src / "source.txt").read_text().splitlines() == source
 from source_identity import same_app
-same_app(commit,'HEAD',['VisionAcceptance.swift','test-native-vision.sh'])
+same_app(commit,'HEAD',['VisionAcceptance.swift','test-native-vision.sh','native-style.py'])
 expected = {
     "portrait.png": ("人像", "doka_portrait,kodak_portra"),
     "coffee.png": ("美食", "kodak_gold,kodak_portra"),
@@ -26,6 +26,7 @@ expected = {
     "night.jpg": ("夜景", "cinestill_800t,ilford_hp5"),
 }
 record = []
+separation = []
 for n in range(1,4):
     contents = (src / ("pass-%d.txt" % n)).read_text(encoding="utf8")
     assert contents.strip().endswith("Native Vision acceptance passed")
@@ -34,6 +35,19 @@ for n in range(1,4):
     assert contents.count("Full body portrait.png faces 1 ankles false") == 2
     assert contents.count("Eye landmarks confirmed portrait.png") == 2
     assert contents.count("Portrait preview ") == 2
+    masks = {}
+    for line in contents.splitlines():
+        if not line.startswith('Subject separation '):
+            continue
+        _,_,photo,face,fg,bg,rise,drop = line.split()
+        assert photo in {'standing.jpg','portrait.png'} and photo not in masks
+        assert 0.6 < float(face) <= 1 and 100 < min(int(fg),int(bg))
+        assert int(fg)+int(bg) <= 128*128
+        assert 1 < float(rise) <= 255 and -255 <= float(drop) < -1
+        masks[photo] = dict(faceMask=float(face),foregroundSamples=int(fg),backgroundSamples=int(bg),
+                            foregroundChange=float(rise),backgroundChange=float(drop))
+    assert len(masks)==2
+    separation.append(masks)
     assert "OCR DOKA2026胶片相机" in contents
     photos={}
     compressed={}
@@ -66,6 +80,6 @@ for n in range(1,4):
     assert len(set(p["score"] for p in photos.values())) >= 3
     assert len(set(p["tags"] for p in photos.values())) == 4
     record.append(photos)
-data={"commit":commit,"run":run,"passes":record}
+data={"commit":commit,"run":run,"passes":record,"separation":separation}
 (job/"native-report.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
 print("Native Vision",run,commit,"verified rounds",len(record))
