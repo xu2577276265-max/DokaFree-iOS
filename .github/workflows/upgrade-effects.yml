@@ -1,0 +1,32 @@
+name: Check 1.3 update and rendered portrait effects
+on:
+  push:
+    branches: [verify/update26, verify/update27]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    if: github.event.repository.private == false
+    runs-on: ${{ github.ref_name == 'verify/update27' && 'xcode-27' || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
+      DOKA_IOS_MAJOR: ${{ github.ref_name == 'verify/update27' && '27' || '26' }}
+      DOKA_VERIFY_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare XcodeGen
+        run: bash Scripts/prepare-xcodegen.sh
+      - name: Check settings and pixels on three fresh simulators
+        run: bash Scripts/test-upgrade-effects.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: DokaFree-update
+          path: build/update/
+          if-no-files-found: error
+          retention-days: 7
