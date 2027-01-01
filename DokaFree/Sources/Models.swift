@@ -260,6 +260,17 @@ public struct CompositionState: Equatable, Sendable {
     public var detectedFaces: [CGRect] = []
     public var pinnedFace: CGRect?
     public var pinLost = false
+    // Published values only. Raw frames, face landmarks and score history
+    // belong to the current analysis session, never the saved photograph.
+    public var portraitPlan = ""
+    public var planReason = ""
+    public var poseAdvice = ""
+    public var captureWarning = ""
+    public var portraitLight: Double?
+    public var portraitStill = false
+    public var portraitEyesOpen = false
+    public var portraitClarity: Double?
+    public var subjectClutter = false
 
     public static let initial = CompositionState(
         scene: .still,

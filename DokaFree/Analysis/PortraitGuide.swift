@@ -240,7 +240,8 @@ struct PortraitZoom {
     private var count = 0
 
     mutating func next(_ state: CompositionState, framing: PortraitFraming,
-                       current: Double, steps: [Double], at now: TimeInterval) -> Double? {
+                       current: Double, steps: [Double], at now: TimeInterval,
+                       lens: PortraitLens = PortraitLens()) -> Double? {
         // A green composition is a commitment to the current frame. A later
         // zoom must not move the target as the photographer presses the shutter.
         guard !state.locked, state.hasSubject, state.portraitFaceCount == 1, let box = state.portraitBox,
@@ -253,8 +254,7 @@ struct PortraitZoom {
         let margin = full ? height * 0.06 : height * 0.22
         // Project the face, headroom and feet into the proposed centre crop.
         // Only enlarge when that crop has enough space on all four sides.
-        let safe = steps.filter { step in
-            guard step >= 1, step <= 2.5 else { return false }
+        let safe = lens.allowed(steps, current: current).filter { step in
             if step <= current { return true }
             let scale = step / current
             return !missingFeet && !state.portraitSilhouette &&
@@ -263,11 +263,17 @@ struct PortraitZoom {
                 max(0.5 - Double(box.minX), Double(box.maxX) - 0.5) * scale <= 0.44
         }
         let candidate: Double?
-        if missingFeet {
+        if missingFeet || (lens.dim && current > 1.0) {
             candidate = safe.min()
         } else {
             func error(_ step: Double) -> Double { abs(height * step / current - ideal) }
-            candidate = safe.min { error($0) < error($1) }.flatMap { step in
+            // Prefer a physical crossover (e.g. 2.5× on 12 Pro Max) or wide
+            // over a digital crop only if both are close to the target size.
+            func cost(_ step: Double) -> Double {
+                let optical = step == 1 || lens.tele.map { abs(step - $0) < 0.05 } == true
+                return error(step) - (optical && lens.tele != nil ? ideal * 0.08 : 0)
+            }
+            candidate = safe.min { cost($0) < cost($1) }.flatMap { step in
                 guard error(current) - error(step) > ideal * 0.10,
                       error(current) > ideal * 0.20 else { return nil }
                 return step
