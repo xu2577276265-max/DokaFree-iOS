@@ -39,7 +39,8 @@ final class SystemPickerTests: XCTestCase {
     // PHPicker replaces its accessibility elements as thumbnails arrive.
     // Use one immutable screenshot at a time. Locate only the known, square
     // test portrait across the grid, never a guessed first item or a fixed tap.
-    private func portraitPosition(_ target: [UInt8], near candidate: CGVector? = nil) throws -> CGVector? {
+    private func portraitPosition(_ target: [UInt8], near candidate: CGVector? = nil,
+                                  studio: Bool = false) throws -> CGVector? {
         let w = 214, h = 463
         let screen = try pixels(XCUIScreen.main.screenshot().image, width: w, height: h)
         // Average the same 8 x 8 cells as the reference instead of comparing
@@ -59,7 +60,8 @@ final class SystemPickerTests: XCTestCase {
         }
         var error = 23 * 36 * 3
         var best: CGVector?
-        for size in stride(from: 34, through: 106, by: 3) {
+        let sizes = studio ? stride(from: 112, through: 172, by: 3) : stride(from: 34, through: 106, by: 3)
+        for size in sizes {
             var samples = [(Int, Int, Int, Int, Int, Int)]()
             for j in 1...6 {
                 for i in 1...6 {
@@ -75,6 +77,13 @@ final class SystemPickerTests: XCTestCase {
             // Confirm a previous visual match within its existing 3% window,
             // on a *new* screenshot. Do not scan unrelated cells again.
             var x0 = 0, y0 = 24, x1 = w - size, y1 = h - size
+            if studio {
+                // The large studio print is centered above the analysis
+                // panel. It is larger than every thumbnail in the picker.
+                x0 = max(0, ((w - size) / 2 - 6) & ~1)
+                x1 = min(x1, (w - size) / 2 + 6)
+                y1 = min(y1, 178)
+            }
             if let candidate {
                 let left = Int((candidate.dx * CGFloat(w)).rounded()) - size / 2
                 let top = Int((candidate.dy * CGFloat(h)).rounded()) - size / 2
@@ -104,11 +113,11 @@ final class SystemPickerTests: XCTestCase {
                 }
             }
         }
-        print("Picker thumbnail mean difference", Double(error) / 108)
+        print(studio ? "Studio print mean difference" : "Picker thumbnail mean difference", Double(error) / 108)
         return best
     }
 
-    private func stablePortrait() throws -> CGVector? {
+    private func portraitCells() throws -> [UInt8] {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
         let source = try pixels(try XCTUnwrap(UIImage(contentsOfFile: url.path)), width: 512, height: 512)
         var sums = [Int](repeating: 0, count: 8 * 8 * 4)
@@ -118,7 +127,10 @@ final class SystemPickerTests: XCTestCase {
                 for c in 0..<3 { sums[cell + c] += Int(source[(y * 512 + x) * 4 + c]) }
             }
         }
-        let target = sums.map { UInt8($0 / 4096) }
+        return sums.map { UInt8($0 / 4096) }
+    }
+
+    private func stablePortrait(_ target: [UInt8]) throws -> CGVector? {
         let deadline = ProcessInfo.processInfo.systemUptime + 120
         repeat {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
@@ -137,6 +149,20 @@ final class SystemPickerTests: XCTestCase {
         return nil
     }
 
+    private func studioShowsOriginal(_ target: [UInt8]) throws -> Bool {
+        // Reading a transient out-of-process Photos hierarchy can stall AX
+        // even when a photo was selected. Check the actual screen first.
+        let start = ProcessInfo.processInfo.systemUptime
+        repeat {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+            if try portraitPosition(target, studio: true) != nil {
+                print("Studio original matched after selection", ProcessInfo.processInfo.systemUptime - start)
+                return true
+            }
+        } while ProcessInfo.processInfo.systemUptime - start < 90
+        return false
+    }
+
     func testOpenSystemPickerAndPreviewPortrait() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -145,13 +171,19 @@ final class SystemPickerTests: XCTestCase {
         let choose = app.buttons["camera.import"]
         XCTAssertTrue(choose.waitForExistence(timeout: 40))
         choose.tap()
-        guard let point = try stablePortrait() else {
+        let target = try portraitCells()
+        guard let point = try stablePortrait(target) else {
             capture("error-picker-grid")
             XCTFail("Could not identify the system picker grid. " + app.debugDescription)
             return
         }
         capture("22-picker")
         app.coordinate(withNormalizedOffset: point).tap()
+        guard try studioShowsOriginal(target) else {
+            capture("error-picker-preview")
+            XCTFail("No large, ungraded preview of the selected source photo")
+            return
+        }
         let choice = app.buttons["ai.film.doka_portrait"]
         guard choice.waitForExistence(timeout: 75) else {
             capture("error-picker-choice")

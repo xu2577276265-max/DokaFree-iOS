@@ -8,7 +8,7 @@ permissions:
 jobs:
   sequence:
     if: github.event.repository.private == false
-    runs-on: ${{ (github.ref_name == 'verify/picker' || github.ref_name == 'verify/metal27') && 'xcode-27' || 'macos-26-intel' }}
+    runs-on: ${{ (github.ref_name == 'verify/picker' || github.ref_name == 'verify/metal27') && 'xcode-27' || (github.ref_name == 'verify/picker26' && 'macos-26') || 'macos-26-intel' }}
     timeout-minutes: 55
     env:
       DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
