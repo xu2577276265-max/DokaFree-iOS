@@ -94,8 +94,8 @@ extension FilmPipeline {
         let quality = VNDetectFaceCaptureQualityRequest()
         quality.inputFaceObservations = [chosen.face]
         var value: Double?
-        if perform(quality), let q = quality.results?.first?.faceCaptureQuality?.doubleValue, q.isFinite {
-            value = q
+        if perform(quality), let q = quality.results?.first?.faceCaptureQuality, q.isFinite {
+            value = Double(q)
         }
         let landmark = PortraitVision.measure(faces: [chosen.face], framing: .half,
                                               imageSize: CGSize(width: bitmap.width, height: bitmap.height),

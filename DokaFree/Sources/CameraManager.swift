@@ -218,6 +218,21 @@ final class CameraManager: NSObject, ObservableObject {
         analyzePortraitSample()
     }
 
+    // Only the input frames are synthetic. Run the same comparison, full
+    // decode and studio switching code as for a physical three-photo burst.
+    func showBurstSample(_ original: UIImage) {
+        guard let cg = original.cgImage else { return }
+        let input = CIImage(cgImage: cg)
+        let defocused = input.clampedToExtent().applyingGaussianBlur(sigma: 9).cropped(to: input.extent)
+        let dim = input.applyingFilter("CIExposureAdjust", parameters: ["inputEV": -5.0])
+        let data = [defocused, input, dim].compactMap { pipeline.renderUIImage($0)?.jpegData(compressionQuality: 0.95) }
+        guard data.count == 3 else { return }
+        let recipe = Recipe(date: Date(), filterId: "natural", photographerId: "romy", ratio: nil,
+                            exposureEV: 0, autoRetouch: true, sceneLabel: "连拍样片", score: 0, finish: .classic)
+        isProcessing = true
+        compareAndProcess(data, recipe: recipe, ratio: .threeFour)
+    }
+
     private func analyzePortraitSample() {
         sampleGeneration += 1
         sampleObservations = 0
@@ -899,6 +914,39 @@ final class CameraManager: NSObject, ObservableObject {
             imageQueue.async { [pipeline] in
                 let choices = autoreleasepool { pipeline.portraitFrames(photo.originalImage) }
                 response.resume(returning: choices)
+            }
+        }
+    }
+
+    /// A different instant is a new original. Never apply the old instant's
+    /// crop or overwrite the item that has already reached the camera roll.
+    func selectBurstFrame(photoID: String, index: Int) {
+        guard !isProcessing, !isSaving, let photo = album.first(where: { $0.id == photoID }),
+              let burst = photo.burst, burst.frames.indices.contains(index), index != burst.selected else { return }
+        isProcessing = true
+        imageQueue.async { [weak self] in
+            guard let self else { return }
+            autoreleasepool {
+                guard let raw = self.pipeline.capturedSource(burst.frames[index].encoded, ratio: burst.ratio),
+                      let print = self.pipeline.grade(raw, filterId: photo.filterId, photographerId: photo.photographerId,
+                          exposureEV: photo.exposureEV, autoRetouch: photo.autoRetouch,
+                          portraitMetering: !photo.isImported && photo.photographerId == "romy",
+                          finish: photo.finish) else {
+                    self.failProcessing("无法读取这张，已保留当前照片")
+                    return
+                }
+                DispatchQueue.main.async {
+                    defer { self.isProcessing = false }
+                    guard let position = self.album.firstIndex(where: { $0.id == photoID }) else { return }
+                    var item = photo
+                    item.originalImage = raw
+                    item.finalImage = print
+                    item.burst?.selected = index
+                    item.crop = nil
+                    self.album[position] = item
+                    self.trimAlbum(keeping: photoID)
+                    self.showToast("已换到第 \(index+1) 张 · 满意后另存")
+                }
             }
         }
     }

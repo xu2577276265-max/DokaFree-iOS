@@ -114,6 +114,12 @@ private struct PhotoStudio: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                 ScrollView {
+                    if let burst = photo.burst {
+                        BurstPicker(burst: burst) { index in
+                            camera.selectBurstFrame(photoID: photo.id, index: index)
+                        }
+                        .disabled(camera.isProcessing || camera.isSaving)
+                    }
                     PhotoAnalysisPanel(original: photo.originalImage) { scene in
                         recommendations(for: scene)
                     }

@@ -67,6 +67,8 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @State private var studio: StudioRoute?
     @State private var showSettings = false
+    @State private var showPlan = false
+    @State private var planSnapshot = CompositionState.initial
     @State private var pickedItem: PhotosPickerItem?
     @State private var importing = false
     @State private var focusPoint: CGPoint?
@@ -94,7 +96,8 @@ struct ContentView: View {
             if let encoded = ProcessInfo.processInfo.environment["DOKA_UI_TEST_PHOTO"],
                let data = Data(base64Encoded: encoded), let original = UIImage(data: data) {
                 if let sample = ProcessInfo.processInfo.environment["DOKA_GUIDE_SAMPLE"] {
-                    camera.showPortraitSample(original, framing: sample == "full" ? .full : .half)
+                    if sample == "burst" { camera.showBurstSample(original) }
+                    else { camera.showPortraitSample(original, framing: sample == "full" ? .full : .half) }
                 } else if camera.album.isEmpty {
                     camera.processImportedImage(original)
                 }
@@ -104,7 +107,10 @@ struct ContentView: View {
             updateSession()
         }
         .onDisappear { camera.stop() }
-        .onChange(of: scenePhase) { _ in updateSession() }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { camera.cancelAutomatic() }
+            updateSession()
+        }
         .onChange(of: studio?.id) { _ in updateSession() }
         .onChange(of: showSettings) { _ in updateSession() }
         .onChange(of: camera.album.first?.id) { id in
@@ -138,6 +144,7 @@ struct ContentView: View {
             AlbumSheetView(camera: camera, initialPhotoID: route.photoID)
         }
         .sheet(isPresented: $showSettings) { SettingsSheetView(camera: camera) }
+        .sheet(isPresented: $showPlan) { PortraitPlanSheet(state: planSnapshot, camera: camera) }
     }
 
     private func updateSession() {
@@ -155,6 +162,7 @@ struct ContentView: View {
     }
 
     private func presentStudio(_ id: String?) {
+        camera.cancelAutomatic()
         studio = StudioRoute(photoID: id)
     }
 
@@ -180,8 +188,8 @@ struct ContentView: View {
             }
             .accessibilityLabel("导入照片分析")
             .accessibilityIdentifier("camera.import")
-            .disabled(importing || camera.isProcessing)
-            Button { showSettings = true } label: {
+            .disabled(importing || camera.isProcessing || camera.armed)
+            Button { camera.cancelAutomatic(); showSettings = true } label: {
                 Image(systemName: "slider.horizontal.3")
                     .frame(width: 38, height: 44)
             }
@@ -250,7 +258,7 @@ struct ContentView: View {
                     cameraPlaceholder
                 }
                 if importing || (camera.isProcessing && studio == nil) {
-                    ProgressView(importing ? "正在导入" : "正在冲洗")
+                    ProgressView(importing ? "正在导入" : camera.burstProgress.isEmpty ? "正在冲洗" : camera.burstProgress)
                         .font(.caption)
                         .padding(16)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -374,6 +382,7 @@ struct ContentView: View {
                                 .accessibilityIdentifier("camera.unpin")
                         }
                         portraitMode
+                            .disabled(camera.armed || camera.isProcessing)
                     } else if state.recommendedFilterId != camera.selectedFilterId {
                         let film = FilmPreset.byId(state.recommendedFilterId)
                         Button {
@@ -387,9 +396,16 @@ struct ContentView: View {
                     }
                 }
                 .font(.system(size: 12, weight: .medium))
+                if portrait && height > 248 {
+                    PortraitControls(camera: camera, compact: height < 345) {
+                        planSnapshot = camera.composition
+                        showPlan = true
+                    }
+                    .disabled(importing)
+                }
             }
             Spacer(minLength: 0)
-            if camera.selectedFilterId != "natural" && height > 305 {
+            if camera.selectedFilterId != "natural" && height > 380 && !camera.armed {
                 HStack {
                     Spacer()
                     VStack(spacing: 4) {
@@ -409,7 +425,16 @@ struct ContentView: View {
                 Spacer(minLength: 0)
             }
             if camera.showAR {
-                Text(state.cue)
+                if portrait && camera.showPoseAdvice && !state.poseAdvice.isEmpty && height > 395 &&
+                    (!camera.armed || state.subjectClutter) {
+                    Label(state.poseAdvice, systemImage: state.subjectClutter ? "exclamationmark.circle" : "person.fill")
+                        .font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.78)
+                        .foregroundStyle(state.subjectClutter ? Color.yellow : Color.white)
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .background(.black.opacity(0.56), in: Capsule()).padding(.bottom, 3)
+                        .accessibilityIdentifier("camera.advice")
+                }
+                Text(camera.armed ? camera.automaticCue : state.cue)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundColor(state.locked ? accent : .white)
@@ -450,6 +475,7 @@ struct ContentView: View {
                 }
                 .padding(3)
                 .background(.black.opacity(0.66), in: Capsule())
+                .disabled(camera.armed)
             }
         }
         .padding(10)
@@ -601,7 +627,7 @@ struct ContentView: View {
 
                 Spacer(minLength: 1)
                 if camera.selectedPhotographerId == "romy" {
-                    portraitStyles
+                    portraitStyles.disabled(camera.armed)
                 } else {
                     Color.clear.frame(width: 46, height: 46).allowsHitTesting(false)
                 }
@@ -619,6 +645,13 @@ struct ContentView: View {
                         Circle()
                             .fill(camera.composition.locked ? Color(hex: 0xECFDF5) : .white)
                             .frame(width: 58, height: 58)
+                        if let number = camera.countdown {
+                            Text("\(number)").font(.system(size: 30, weight: .bold, design: .rounded))
+                                .foregroundStyle(.black)
+                        } else if camera.burstEnabled {
+                            Image(systemName: "square.stack.3d.up.fill")
+                                .foregroundStyle(.black).font(.system(size: 20))
+                        }
                     }
                 }
                 .accessibilityLabel("拍照")
@@ -627,7 +660,7 @@ struct ContentView: View {
                 .opacity(camera.isReady ? 1 : 0.4)
 
                 Spacer(minLength: 1)
-                flashOptions
+                flashOptions.disabled(camera.armed)
                 Spacer(minLength: 1)
 
                 // Flip Front/Back Camera
@@ -754,7 +787,9 @@ struct SettingsSheetView: View {
             Form {
                 Section("拍摄与直出") {
                     Toggle("拍完自动 AI 摄影师精修", isOn: $camera.autoRetouch)
-                    Text("Romy 会在按下快门后检查人脸明暗，适度提亮逆光或压低高光。原图直出保持原片。")
+                    Toggle("三连拍择优", isOn: $camera.bestOfThree)
+                        .accessibilityIdentifier("portrait.bestOfThree")
+                    Text("Romy 单次连拍三张，只自动保存推荐的一张。开闪光或机身过热时单拍。其余可在工作台改选另存。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Romy 人像引导") {
@@ -762,12 +797,16 @@ struct SettingsSheetView: View {
                         .accessibilityIdentifier("portrait.autoZoom")
                     Toggle("语音提示", isOn: $camera.spokenGuidance)
                         .accessibilityIdentifier("portrait.voice")
+                    Toggle("姿态与背景建议", isOn: $camera.showPoseAdvice)
+                        .accessibilityIdentifier("portrait.pose")
                     Picker("取景方式", selection: $camera.portraitFraming) {
                         ForEach(PortraitFraming.allCases, id: \.self) { mode in
                             Text(mode.rawValue).tag(mode)
                         }
                     }
-                    Text("长按人脸选主角，点「取消」恢复合影。点景别选择人物位置。跟着彩圈移动，变绿后按快门。手动切倍率后可点「手动」恢复自动。")
+                    Text("轻点对焦，长按人脸选主角。选「稳住拍」只尝试一次，双眼清楚并保持绿圈后倒数。点「取消自动」或等 20 秒退出。也能随时手动拍。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("自动精修会按人脸明暗调整光影和色偏，原图直出不调色。手动切倍率后点「手动」恢复自动。")
                         .font(.footnote).foregroundStyle(.secondary)
                     Text("快门左边选人像风格，右边控制闪光灯。CCD 闪感只改变成片风格，不会自动打开闪光灯。")
                         .font(.footnote).foregroundStyle(.secondary)

@@ -124,7 +124,7 @@ enum VisionAcceptance {
                 let quality = VNDetectFaceCaptureQualityRequest()
                 quality.inputFaceObservations = found
                 try handler.perform([quality])
-                let score = quality.results?.first?.faceCaptureQuality?.doubleValue ?? -1
+                let score = Double(quality.results?.first?.faceCaptureQuality ?? -1)
                 print("Moment check", preview, "eyes", face.lids, "quality", score, "direction", face.facing)
                 try require((0...1).contains(score) && score > 0, "No native face capture quality")
                 try require(face.lids == .open, "Failed to confirm open eyes on the reference portrait")
