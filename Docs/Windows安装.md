@@ -4,7 +4,7 @@
 
 ## 1. 拿到安装包
 
-使用本地 1.4 试拍版时，打开 `Doka-iPhone/1.4`，选 **`DokaFree-1.4.ipa`**。这里只安装一个文件。外层目录的 `02-DokaFree-AI.ipa` 为 1.3 版，`01-Original.ipa` 仅供原版对照。几个版本沿用同一应用标识，换装前请先将需要的照片保存到系统相册。
+使用本地 1.5 试拍版时，打开 `Doka-iPhone/1.5`，选 **`DokaFree-1.5.ipa`**。这里只安装一个文件。外层目录的 `02-DokaFree-AI.ipa` 为 1.3 版，`01-Original.ipa` 仅供原版对照。几个版本沿用同一应用标识，换装前请先将需要的照片保存到系统相册。
 
 也可以登录 GitHub，打开 [Actions 构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions)，在对应版本的 **Artifacts** 下载 `DokaFree-original`（原版）或 `DokaFree-iOS-IPA`（AI 版）。解压外层 ZIP，保留内部的 `DokaFree-unsigned.ipa`。两份构建文件同名，请分开放置。
 
@@ -14,7 +14,7 @@
 
 1. 已装好 iTunes 和 AltServer 就打开这两款软件。没有安装时参考下面的首次配置。
 2. iPhone 12 Pro Max 使用 Lightning 接头。如果电脑只有 USB-C 口，请用支持数据传输的 USB-C 转 Lightning 线。解锁后直连电脑，手机提示时确认信任并输入锁屏密码。等 iTunes 显示手机。若 Windows 仍报 USB 代码 43，先按 [Apple 的连接排查方法](https://support.apple.com/zh-cn/108643) 检查线和接口。
-3. 按住电脑键盘上的 **Shift**，同时单击任务栏右下角 AltServer 的菱形图标。图标可能收在向上的小箭头里。选择 **Sideload .ipa… → 你的 iPhone**，选电脑上的 `DokaFree-1.4.ipa`。如果直接从 Actions 下载，请核对 [1.4 的构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions/runs/53090085679)，选其中的 `DokaFree-unsigned.ipa`。不需要先把文件发到手机。按提示在自己的设备上完成账户验证。
+3. 按住电脑键盘上的 **Shift**，同时单击任务栏右下角 AltServer 的菱形图标。图标可能收在向上的小箭头里。选择 **Sideload .ipa… → 你的 iPhone**，选电脑上的 `DokaFree-1.5.ipa`。如果直接从 Actions 下载，请核对 [本项目的 1.5 构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions/workflows/build-ios-ipa.yml)，选其中的 `DokaFree-unsigned.ipa`。不需要先把文件发到手机。按提示在自己的设备上完成账户验证。
 4. 打开手机「设置 → 通用 → VPN 与设备管理」，核对账户后信任自己的开发者。按需在「设置 → 隐私与安全性 → 开发者模式」阅读提示并开启，按系统指引重启并确认。仅信任自己签名的应用。[Apple 开发者模式说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 5. 打开 Doka Free，允许使用相机，拍摄保存时允许添加照片。直接安装的免费签名需每 7 天手动重新安装一次。建议到期前用同一账户和同一 IPA 重复第 3 步。升级到修复版时改选新版 IPA，先保存工作台里需要的照片。[AltServer 官方直装说明](https://faq.altstore.io/release-notes/altserver)
 
