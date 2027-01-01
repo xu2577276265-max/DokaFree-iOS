@@ -794,6 +794,9 @@ struct MetalPreviewView: UIViewRepresentable {
     final class Coordinator: NSObject, MTKViewDelegate {
         let camera: CameraManager
         let commandQueue: MTLCommandQueue?
+        private weak var lastFrame: CIImage?
+        private var lastSize: CGSize = .zero
+        private let inFlight = DispatchSemaphore(value: 2)
 
         init(camera: CameraManager) {
             self.camera = camera
@@ -803,13 +806,22 @@ struct MetalPreviewView: UIViewRepresentable {
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
+            // Capture and the display link run at independent rates. Submitting
+            // the same frame repeatedly starves Vision on slower devices.
+            let dstSize = view.drawableSize
             guard let ciImage = camera.latestCIImage,
+                  ciImage !== lastFrame || dstSize != lastSize,
+                  dstSize.width > 0, dstSize.height > 0,
+                  ciImage.extent.width > 0, ciImage.extent.height > 0,
+                  inFlight.wait(timeout: .now()) == .success else { return }
+            let slot = inFlight
+            guard
                   let drawable = view.currentDrawable,
                   let queue = commandQueue,
-                  let cmd = queue.makeCommandBuffer() else { return }
-
-            let dstSize = view.drawableSize
-            guard dstSize.width > 0, dstSize.height > 0, ciImage.extent.width > 0, ciImage.extent.height > 0 else { return }
+                  let cmd = queue.makeCommandBuffer() else { slot.signal(); return }
+            cmd.addCompletedHandler { _ in slot.signal() }
+            lastFrame = ciImage
+            lastSize = dstSize
 
             let scaleX = dstSize.width / ciImage.extent.width
             let scaleY = dstSize.height / ciImage.extent.height

@@ -8,6 +8,7 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
     @ViewBuilder var recommendations: (PhotoScene) -> Recommendations
 
     @State private var report: PhotoInsights?
+    @State private var portraitReady = false
     @State private var failed = false
     @State private var retryID = UUID()
     @State private var expanded = false
@@ -29,7 +30,7 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let report {
+            if report != nil || portraitReady {
                 results(report)
             } else if failed {
                 HStack {
@@ -51,10 +52,13 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: RequestID(image: ObjectIdentifier(original), retry: retryID)) {
             report = nil
+            portraitReady = false
             failed = false
             expanded = false
             do {
-                let result = try await OnDevicePhotoAnalyzer.analyze(original)
+                let result = try await OnDevicePhotoAnalyzer.analyze(original) {
+                    if !Task.isCancelled { portraitReady = true }
+                }
                 try Task.checkCancellation()
                 report = result
             } catch is CancellationError {
@@ -65,22 +69,45 @@ struct PhotoAnalysisPanel<Recommendations: View>: View {
         }
     }
 
-    @ViewBuilder private func results(_ insights: PhotoInsights) -> some View {
+    @ViewBuilder private func results(_ partial: PhotoInsights?) -> some View {
+        let scene = partial?.scene ?? .portrait
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 28) {
-                sceneBlock(insights.scene)
-                scoreBlock(insights.aesthetics, estimated: insights.usesImageFeatures)
+                sceneBlock(scene)
+                scoreOrProgress(partial)
             }.fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 12) {
-                sceneBlock(insights.scene)
-                scoreBlock(insights.aesthetics, estimated: insights.usesImageFeatures)
+                sceneBlock(scene)
+                scoreOrProgress(partial)
             }
         }
+        recommendations(scene)
+        if let partial {
+            details(partial)
+        } else if failed {
+            detail("已识别人脸，其余分析暂时不可用")
+            retryButton
+        } else {
+            detail("可以先换胶片，评分和文字识别还在进行中")
+        }
+    }
+
+    @ViewBuilder private func scoreOrProgress(_ result: PhotoInsights?) -> some View {
+        if let result {
+            scoreBlock(result.aesthetics, estimated: result.usesImageFeatures)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                detail("美学评分")
+                Text(failed ? "暂不可用" : "分析中…").font(.subheadline)
+            }
+        }
+    }
+
+    @ViewBuilder private func details(_ insights: PhotoInsights) -> some View {
         if insights.usesImageFeatures {
             detail("Vision 评分和分类异常，按明暗、细节与轮廓估算。")
                 .accessibilityIdentifier("ai.estimate")
         }
-        recommendations(insights.scene)
         Divider()
         VStack(alignment: .leading, spacing: 7) {
             Text(insights.usesImageFeatures ? "画面特征" : "物体标签").font(.subheadline.weight(.medium))

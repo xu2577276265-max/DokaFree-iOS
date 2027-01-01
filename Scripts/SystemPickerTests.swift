@@ -163,6 +163,10 @@ final class SystemPickerTests: XCTestCase {
             print("Picker grade failed", menu.label, app.buttons["ai.film.doka_portrait"].isSelected)
         }
         XCTAssertTrue(applied, "Portrait effect was not ready after a single tap")
+        // A quick recommendation must not cancel the rest of the report.
+        XCTAssertTrue(app.staticTexts["ai.tags"].waitForExistence(timeout: 105))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "ai.score").firstMatch.exists)
+        XCTAssertTrue(app.buttons["ai.film.doka_portrait"].isSelected)
         capture("24-picker-grade")
         app.buttons["studio.close"].tap()
         XCTAssertTrue(choose.waitForExistence(timeout: 45))

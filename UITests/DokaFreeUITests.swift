@@ -72,6 +72,8 @@ final class DokaFreeUITests: XCTestCase {
             XCTFail("Missing recommendations. \(app.debugDescription)")
             return
         }
+        // Portrait films can be ready before OCR and aesthetics finish.
+        XCTAssertTrue(app.staticTexts["ai.tags"].waitForExistence(timeout: 80))
         snapshot(screenshot)
         let identifiers = Set(choices.allElementsBoundByIndex.map { $0.identifier })
         let expected = Set(expectedFilms.map { "ai.film." + $0 })

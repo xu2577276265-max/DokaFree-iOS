@@ -25,12 +25,14 @@ enum OnDevicePhotoAnalyzer {
     }
 
     #if canImport(UIKit)
-    static func analyze(_ image: UIImage) async throws -> PhotoInsights {
+    static func analyze(_ image: UIImage,
+                        portraitDetected: (@MainActor @Sendable () -> Void)? = nil) async throws -> PhotoInsights {
         try Task.checkCancellation()
         guard let pixels = image.cgImage.map({ CIImage(cgImage: $0) }) ?? image.ciImage else {
             throw Failure.unreadableImage
         }
-        return try await analyze(Source(pixels: pixels, orientation: exif(image.imageOrientation)))
+        return try await analyze(Source(pixels: pixels, orientation: exif(image.imageOrientation)),
+                                 portraitDetected: portraitDetected)
     }
     #endif
 
@@ -63,10 +65,11 @@ enum OnDevicePhotoAnalyzer {
     #endif
     private static let worker = Worker()
 
-    private static func analyze(_ source: Source) async throws -> PhotoInsights {
+    private static func analyze(_ source: Source,
+                                portraitDetected: (@MainActor @Sendable () -> Void)? = nil) async throws -> PhotoInsights {
         let runner = RequestRunner()
         return try await withTaskCancellationHandler {
-            let insights = try await worker.run(source, using: runner)
+            let insights = try await worker.run(source, using: runner, portraitDetected: portraitDetected)
             try Task.checkCancellation()
             return insights
         } onCancel: {
@@ -84,18 +87,27 @@ enum OnDevicePhotoAnalyzer {
         #endif
         private var controls: [([PhotoLabel], PhotoInsights.Aesthetics)] = []
 
-        func run(_ source: Source, using runner: RequestRunner) throws -> PhotoInsights {
+        func run(_ source: Source, using runner: RequestRunner,
+                 portraitDetected: (@MainActor @Sendable () -> Void)?) async throws -> PhotoInsights {
             try Task.checkCancellation()
             let image = try autoreleasepool { try render(source) }
             let handler = makeVisionHandler(image)
 
-            let labels = try classify(handler, using: runner)
             let faceArea = try runner.perform(VNDetectFaceRectanglesRequest(), on: handler) { request in
                 (request.results ?? []).reduce(0.0) { largest, face in
                     let box = face.boundingBox
                     return max(largest, Double(box.width * box.height))
                 }
             }
+            // The classifier gives an unequivocal face priority over every label.
+            // Let that user start editing while the slower independent models load.
+            if let portraitDetected, let faceArea,
+               PhotoSceneClassifier.classify([], largestFaceArea: faceArea, brightness: nil) == .portrait {
+                try Task.checkCancellation()
+                await portraitDetected()
+                try Task.checkCancellation()
+            }
+            let labels = try classify(handler, using: runner)
             let light = brightness(of: image)
             let scene = PhotoSceneClassifier.classify(
                 labels ?? [], largestFaceArea: faceArea ?? 0, brightness: light
