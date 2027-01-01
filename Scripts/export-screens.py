@@ -14,6 +14,7 @@ LABEL = re.compile(
     r"25-still-forward|26-metal-forward|27-still-mirror|28-metal-mirror|"
     r"29-subject-pin|30-portrait-styles|31-live-style|32-style-palette|33-style-graded|"
     r"34-portrait-reframe|35-portrait-crop|"
+    r"36-portrait-coach|37-portrait-plan|38-burst-choice|39-burst-alternate|40-portrait-light|"
     r"full-upright|full-mirrored|error-[a-z-]+"
 )
 

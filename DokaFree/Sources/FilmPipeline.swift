@@ -7,6 +7,21 @@ import Vision
 
 /// Measure illumination only. A darker face in even light is not backlighting.
 enum PortraitLight {
+    /// Measure the difference between cheeks rather than targeting one
+    /// complexion. A side-lit face receives a small, local fill on its dark side.
+    static func sideFill(left: Double, right: Double, manualEV: Double) -> Double {
+        guard (0...1).contains(left), (0...1).contains(right), manualEV.isFinite else { return 0 }
+        let weight = max(0, 1 - abs(manualEV) / 0.6)
+        return weight * min(0.24, max(0, abs(left-right) - 0.12) * 0.9)
+    }
+
+    static func colorWeight(saturation: Double, warmth: Double, light: Double,
+                            manualEV: Double) -> Double {
+        guard saturation.isFinite, warmth.isFinite, (0...1).contains(light), manualEV.isFinite else { return 0 }
+        let risk = max(0, saturation - 0.22) * 0.57 + abs(warmth) * 0.40 + max(0, light - 0.64) * 0.52
+        return min(0.56, 0.22 + risk) * max(0, 1 - abs(manualEV) / 0.6)
+    }
+
     static func correctionEV(face: Double, scene: Double, manualEV: Double) -> Double {
         guard (0...1).contains(face), (0...1).contains(scene), manualEV.isFinite else { return 0 }
         // Give priority to the photographer's EV slider, including its endpoints.
@@ -189,9 +204,33 @@ final class FilmPipeline {
     /// when the subject moves between preview and the shutter callback.
     func meteredInput(_ image: CIImage, photographerId: String, manualEV: Double,
                       autoRetouch: Bool, portraitMetering: Bool) -> CIImage {
-        guard portraitMetering, autoRetouch, photographerId == "romy" else { return image }
+        preparePortrait(image, photographerId: photographerId, manualEV: manualEV,
+                        autoRetouch: autoRetouch, portraitMetering: portraitMetering).image
+    }
+
+    struct MeteredPortrait {
+        let image: CIImage
+        var colorMask: CIImage? = nil
+
+        func protectColor(_ film: CIImage, monochrome: Bool) -> CIImage {
+            guard !monochrome, let colorMask else { return film }
+            // Borrow a fraction of the original chroma, retaining the
+            // graded luminance, local texture and grain. No skin-tone target.
+            let color = image.applyingFilter("CIColorBlendMode", parameters: [kCIInputBackgroundImageKey: film])
+            let blend = CIFilter.blendWithMask()
+            blend.inputImage = color
+            blend.backgroundImage = film
+            blend.maskImage = colorMask
+            return (blend.outputImage ?? film).cropped(to: film.extent)
+        }
+    }
+
+    func preparePortrait(_ image: CIImage, photographerId: String, manualEV: Double,
+                         autoRetouch: Bool, portraitMetering: Bool) -> MeteredPortrait {
+        let plain = MeteredPortrait(image: image)
+        guard portraitMetering, autoRetouch, photographerId == "romy" else { return plain }
         let bounds = image.extent
-        guard !bounds.isEmpty, !bounds.isInfinite, abs(manualEV) < 0.6 else { return image }
+        guard !bounds.isEmpty, !bounds.isInfinite, abs(manualEV) < 0.6 else { return plain }
         let scale = min(1, 512 / max(bounds.width, bounds.height))
         let sample = image
             .transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
@@ -199,7 +238,7 @@ final class FilmPipeline {
         let sampleRect = CGRect(x: 0, y: 0, width: floor(bounds.width * scale), height: floor(bounds.height * scale))
         guard min(sampleRect.width, sampleRect.height) >= 16,
               let thumbnail = context.createCGImage(sample, from: sampleRect, format: .RGBA8,
-                                                    colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return image }
+                                                    colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return plain }
         let request = VNDetectFaceRectanglesRequest()
         #if targetEnvironment(simulator)
         configureSimulatorVision(request)
@@ -207,15 +246,19 @@ final class FilmPipeline {
         do {
             try VNImageRequestHandler(cgImage: thumbnail, options: [:]).perform([request])
         } catch {
-            return image
+            return plain
         }
         let faces = (request.results ?? []).filter { $0.confidence >= 0.5 }.map(\.boundingBox)
-        return adjustPortrait(image, sample: CIImage(cgImage: thumbnail), faces: faces, manualEV: manualEV)
+        return portraitTreatment(image, sample: CIImage(cgImage: thumbnail), faces: faces, manualEV: manualEV)
     }
 
     /// Normalized Vision rectangles and CIImage extents both start at bottom left.
     /// Apply the correction before the film so grain and colour are still rendered once.
     func adjustPortrait(_ image: CIImage, sample: CIImage, faces: [CGRect], manualEV: Double) -> CIImage {
+        portraitTreatment(image, sample: sample, faces: faces, manualEV: manualEV).image
+    }
+
+    func portraitTreatment(_ image: CIImage, sample: CIImage, faces: [CGRect], manualEV: Double) -> MeteredPortrait {
         func luminance(_ source: CIImage) -> Double? {
             guard let rgb = averageColor(in: source) else { return nil }
             return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b
@@ -233,17 +276,39 @@ final class FilmPipeline {
             boxes.append(box)
         }
         boxes.sort { area($0) > area($1) }
-        guard !boxes.isEmpty, let scene = luminance(sample) else { return image }
+        guard !boxes.isEmpty, abs(manualEV) < 0.6, let scene = luminance(sample) else {
+            return MeteredPortrait(image: image)
+        }
         var result = image
+        var colorMask: CIImage?
         for box in boxes.prefix(4) {
             let region = denormalize(box, in: sample.extent)
             let center = region.insetBy(dx: region.width * 0.18, dy: region.height * 0.15)
             guard min(center.width, center.height) >= 6,
-                  let face = luminance(sample.cropped(to: center.integral)) else { continue }
+                  let color = averageColor(in: sample.cropped(to: center.integral)) else { continue }
+            let face = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b
             let ev = PortraitLight.correctionEV(face: face, scene: scene, manualEV: manualEV)
-            guard abs(ev) > 0.005 else { continue }
-
             let frame = denormalize(box, in: image.extent)
+            let spread = max(color.r, color.g, color.b) - min(color.r, color.g, color.b)
+            let amount = CGFloat(PortraitLight.colorWeight(saturation: spread, warmth: color.r-color.b,
+                                                          light: face, manualEV: manualEV))
+            let local = CIFilter.radialGradient()
+            local.center = CGPoint(x: frame.midX, y: frame.midY)
+            local.radius0 = Float(min(frame.width, frame.height) * 0.25)
+            local.radius1 = Float(min(frame.width, frame.height) * 0.62)
+            local.color0 = CIColor(red: amount, green: amount, blue: amount)
+            local.color1 = .black
+            if let patch = local.outputImage?.cropped(to: image.extent) {
+                colorMask = colorMask.map { existing in
+                    patch.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: existing])
+                } ?? patch
+            }
+            let halves = center.divided(atDistance: center.width / 2, from: .minXEdge)
+            let left = luminance(sample.cropped(to: halves.slice.integral)) ?? face
+            let right = luminance(sample.cropped(to: halves.remainder.integral)) ?? face
+            let fill = min(max(0, 0.50 - max(0, ev)),
+                           PortraitLight.sideFill(left: left, right: right, manualEV: manualEV))
+            guard abs(ev) > 0.005 || fill > 0.005 else { continue }
             let mask = CIFilter.radialGradient()
             mask.center = CGPoint(x: frame.midX, y: frame.midY)
             mask.radius0 = Float(min(frame.width, frame.height) * 0.30)
@@ -251,7 +316,7 @@ final class FilmPipeline {
             mask.color0 = .white
             mask.color1 = .black
 
-            let adjusted: CIImage?
+            var adjusted: CIImage?
             if ev > 0 {
                 // In linear light x + k*x*(1-x) lifts shadows and pins white.
                 let multiplier: Double = exp2(ev)
@@ -270,15 +335,35 @@ final class FilmPipeline {
                 exposure.ev = Float(ev)
                 adjusted = exposure.outputImage
             }
-            guard let adjusted, let gradient = mask.outputImage else { continue }
+            guard var corrected = adjusted, let gradient = mask.outputImage else { continue }
+            if fill > 0.005 {
+                let side = CIFilter.radialGradient()
+                side.center = CGPoint(x: frame.midX + frame.width * (left < right ? -0.22 : 0.22), y: frame.midY)
+                side.radius0 = Float(frame.width * 0.08)
+                side.radius1 = Float(frame.width * 0.52)
+                side.color0 = .white
+                side.color1 = .black
+                let lift = CIFilter.colorPolynomial()
+                lift.inputImage = corrected
+                let k = CGFloat(exp2(fill))
+                let c = CIVector(x: 0, y: k, z: 1-k, w: 0)
+                lift.redCoefficients = c
+                lift.greenCoefficients = c
+                lift.blueCoefficients = c
+                let mix = CIFilter.blendWithMask()
+                mix.maskImage = side.outputImage?.cropped(to: image.extent)
+                mix.inputImage = lift.outputImage
+                mix.backgroundImage = corrected
+                corrected = mix.outputImage ?? corrected
+            }
             let blend = CIFilter.blendWithMask()
-            blend.inputImage = adjusted
+            blend.inputImage = corrected
             blend.backgroundImage = result
             blend.maskImage = gradient.cropped(to: image.extent)
             // All faces use the same original so overlapping masks cannot stack exposure.
             if let output = blend.outputImage { result = output.cropped(to: image.extent) }
         }
-        return result
+        return MeteredPortrait(image: result, colorMask: colorMask)
     }
 
     func renderUIImage(_ ciImage: CIImage, scale: CGFloat = 1) -> UIImage? {
@@ -317,11 +402,12 @@ final class FilmPipeline {
         let source = CIImage(cgImage: cgImage)
         let retouch = autoRetouch ? computeAutoRetouch(for: source, photographerId: photographerId) : nil
         let params = CompositionSolver.merge(base: preset.params, extraEV: exposureEV, retouch: retouch)
-        let input = meteredInput(source, photographerId: photographerId, manualEV: exposureEV,
+        let input = preparePortrait(source, photographerId: photographerId, manualEV: exposureEV,
                                  autoRetouch: autoRetouch, portraitMetering: portraitMetering)
-        let film = apply(to: input, params: params)
+        let film = apply(to: input.image, params: params)
         let effect = finish.applicable(to: filterId)
         let mask = effect.amount > 0 ? personMatte(source) : nil
-        return renderUIImage(applyFinish(effect, to: film, matte: mask), scale: original.scale)
+        let finished = applyFinish(effect, to: film, matte: mask)
+        return renderUIImage(input.protectColor(finished, monochrome: params.mono), scale: original.scale)
     }
 }

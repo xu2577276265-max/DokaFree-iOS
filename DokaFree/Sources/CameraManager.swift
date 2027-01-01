@@ -930,7 +930,7 @@ final class CameraManager: NSObject, ObservableObject {
                 guard let raw = self.pipeline.capturedSource(burst.frames[index].encoded, ratio: burst.ratio),
                       let print = self.pipeline.grade(raw, filterId: photo.filterId, photographerId: photo.photographerId,
                           exposureEV: photo.exposureEV, autoRetouch: photo.autoRetouch,
-                          portraitMetering: !photo.isImported && photo.photographerId == "romy",
+                          portraitMetering: photo.photographerId == "romy",
                           finish: photo.finish) else {
                     self.failProcessing("无法读取这张，已保留当前照片")
                     return
@@ -971,7 +971,7 @@ final class CameraManager: NSObject, ObservableObject {
                 return self.pipeline.grade(source, filterId: newFilterId,
                                     photographerId: photo.photographerId, exposureEV: photo.exposureEV,
                                     autoRetouch: photo.autoRetouch,
-                                    portraitMetering: !photo.isImported && photo.photographerId == "romy",
+                                    portraitMetering: photo.photographerId == "romy",
                                     finish: finish)
             }
             DispatchQueue.main.async {

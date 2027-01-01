@@ -17,7 +17,7 @@ def validate(folder, iteration):
         if summary.get(field) != 0:
             raise SystemExit(f"::error::Pass {iteration}: {field} = {summary.get(field)}")
     count = summary.get("passedTests", 0)
-    if summary.get("result") != "Passed" or count < 65 or summary.get("totalTestCount") != count:
+    if summary.get("result") != "Passed" or count < 85 or summary.get("totalTestCount") != count:
         raise SystemExit(f"::error::Pass {iteration}: incomplete XCTest result ({count} passed)")
     log = (folder / "tests.txt").read_text(encoding="utf8", errors="replace")
     cases = sorted(re.findall(r"Test Case '([^']+)' passed", log))

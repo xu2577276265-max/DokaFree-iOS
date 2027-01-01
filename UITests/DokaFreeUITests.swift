@@ -247,6 +247,66 @@ final class DokaFreeUITests: XCTestCase {
     }
 
     @MainActor
+    func testRomySmartPlanAndOneShotGuard() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)), portraitGuide: "half")
+        XCTAssertTrue(app.staticTexts["camera.guidance.result"].waitForExistence(timeout: 75))
+        let auto = app.buttons["camera.autoOnce"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 10))
+        XCTAssertFalse(auto.isEnabled, "A simulator sample must never arm the shutter")
+        let plans = app.buttons["camera.plan"]
+        XCTAssertTrue(plans.isHittable)
+        let burst = app.buttons["camera.burst"]
+        XCTAssertTrue(burst.waitForExistence(timeout: 8))
+        let wasOn = burst.label.contains("已开启")
+        if !wasOn { burst.tap() }
+        XCTAssertTrue(burst.label.contains("已开启"))
+        snapshot("36-portrait-coach")
+        plans.tap()
+        let title = app.staticTexts["plan.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        XCTAssertTrue(["居中", "左侧留白", "右侧留白"].contains(title.label), title.label)
+        XCTAssertTrue(app.buttons["plan.automatic"].exists)
+        snapshot("37-portrait-plan")
+        app.buttons["plan.人物靠右"].tap()
+        let mode = app.buttons["camera.portraitMode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        XCTAssertTrue(mode.label.contains("人物靠右"))
+        XCTAssertTrue(app.staticTexts["camera.guidance.result"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["camera.guidance.cue"].label.contains("右"))
+        if !wasOn { burst.tap() }
+        XCTAssertEqual(burst.label.contains("已开启"), wasOn)
+        XCTAssertFalse(auto.isEnabled)
+    }
+
+    @MainActor
+    func testRomyBurstAlternatives() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)), portraitGuide: "burst")
+        let best = app.staticTexts["burst.recommendation"]
+        guard best.waitForExistence(timeout: 75) else {
+            snapshot("error-burst")
+            return XCTFail("No alternatives in the studio. \(app.debugDescription)")
+        }
+        let selected = app.staticTexts["burst.selected"]
+        XCTAssertTrue(best.label.contains("第 2 张"), best.label)
+        XCTAssertTrue(selected.label.contains("第 2 张"))
+        XCTAssertTrue(app.buttons["burst.frame.1"].isSelected)
+        snapshot("38-burst-choice")
+        for number in [3, 1, 2] {
+            let button = app.buttons["burst.frame.\(number-1)"]
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            let predicate = NSPredicate(format: "label CONTAINS %@", "第 \(number) 张")
+            let switched = XCTNSPredicateExpectation(predicate: predicate, object: selected)
+            XCTAssertEqual(XCTWaiter.wait(for: [switched], timeout: 25), .completed)
+            XCTAssertTrue(button.isSelected)
+            XCTAssertTrue(best.label.contains("第 2 张"))
+            if number == 3 { snapshot("39-burst-alternate") }
+        }
+    }
+
+    @MainActor
     func testOfferPortraitCropThenRestoreOriginal() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
         let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)))

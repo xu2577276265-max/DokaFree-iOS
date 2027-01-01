@@ -142,15 +142,16 @@ extension FilmPipeline {
         let adjustments = photo.autoRetouch ? computeAutoRetouch(for: raw, photographerId: photo.photographerId) : nil
         let params = CompositionSolver.merge(base: FilmPreset.byId(filterId).params,
                                              extraEV: photo.exposureEV, retouch: adjustments)
-        let metered = meteredInput(raw, photographerId: photo.photographerId, manualEV: photo.exposureEV,
+        let metered = preparePortrait(raw, photographerId: photo.photographerId, manualEV: photo.exposureEV,
                                    autoRetouch: photo.autoRetouch,
-                                   portraitMetering: !photo.isImported && photo.photographerId == "romy")
-        let base = apply(to: metered, params: params, includeGrain: false)
+                                   portraitMetering: photo.photographerId == "romy")
+        let base = apply(to: metered.image, params: params, includeGrain: false)
         let mask = personMatte(raw)
         var prints = [PortraitStyle: UIImage]()
         for style in PortraitStyle.allCases {
             let effect = PortraitFinish(style: style, strength: strength)
-            prints[style] = renderUIImage(applyFinish(effect, to: base, matte: mask))
+            let print = applyFinish(effect, to: base, matte: mask)
+            prints[style] = renderUIImage(metered.protectColor(print, monochrome: params.mono))
         }
         return prints
     }

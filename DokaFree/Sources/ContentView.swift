@@ -62,13 +62,17 @@ struct ContentView: View {
         let photoID: String?
     }
 
+    private struct PlanRoute: Identifiable {
+        let id = UUID()
+        let snapshot: CompositionState
+    }
+
     @StateObject private var camera = CameraManager()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var studio: StudioRoute?
     @State private var showSettings = false
-    @State private var showPlan = false
-    @State private var planSnapshot = CompositionState.initial
+    @State private var plan: PlanRoute?
     @State private var pickedItem: PhotosPickerItem?
     @State private var importing = false
     @State private var focusPoint: CGPoint?
@@ -144,7 +148,7 @@ struct ContentView: View {
             AlbumSheetView(camera: camera, initialPhotoID: route.photoID)
         }
         .sheet(isPresented: $showSettings) { SettingsSheetView(camera: camera) }
-        .sheet(isPresented: $showPlan) { PortraitPlanSheet(state: planSnapshot, camera: camera) }
+        .sheet(item: $plan) { route in PortraitPlanSheet(state: route.snapshot, camera: camera) }
     }
 
     private func updateSession() {
@@ -398,8 +402,7 @@ struct ContentView: View {
                 .font(.system(size: 12, weight: .medium))
                 if portrait && height > 248 {
                     PortraitControls(camera: camera, compact: height < 345) {
-                        planSnapshot = camera.composition
-                        showPlan = true
+                        plan = PlanRoute(snapshot: camera.composition)
                     }
                     .disabled(importing)
                 }
