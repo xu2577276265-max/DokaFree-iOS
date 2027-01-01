@@ -21,6 +21,16 @@ final class MetalViewfinderTests: XCTestCase {
             return []
         }
         XCTAssertFalse(app.buttons["camera.shutter"].isEnabled)
+        let inputMeter = try XCTUnwrap(face.value as? String)
+        print("Viewfinder source", label, inputMeter)
+        if metal {
+            let fields = inputMeter.split(separator: " ")
+            XCTAssertEqual(fields.first.map(String.init), "BGRA")
+            let mean = try XCTUnwrap(fields.dropFirst().first.flatMap { Int($0) })
+            XCTAssertGreaterThan(mean, 28)
+        } else {
+            XCTAssertEqual(inputMeter, "reference")
+        }
         // Guidance describes the input frame, not the display compositor.
         // Wait only for non-black content. Do not choose the closest match,
         // and compare the first visible frame at the original thresholds.

@@ -27,6 +27,7 @@ def commit(number, key):
 sha = commit(run, "metal")
 app = commit(primary, "iphone")
 same_app(sha, app)
+same_app(sha, "HEAD", ["metal-input.py", "MetalViewfinderTests.swift"])
 trees = ["DokaFree", "Tests", "UITests", "project.yml"]
 assert (src / "source.txt").read_text().splitlines() == subprocess.check_output(
     ["git", "rev-parse", sha, *[sha + ":" + p for p in trees]], text=True).splitlines()
@@ -44,6 +45,10 @@ for index in (1, 2, 3):
     log = (src / (name + ".log")).read_text(encoding="utf8", errors="replace")
     assert log.count(" testMetalOrientationAndMirroring]' passed") == 1
     assert re.search(r"^Metal comparison ", log, re.M)
+    assert log.count("Viewfinder source ") == 4
+    for key in ["26-metal-forward", "28-metal-mirror"]:
+        values = re.findall(r"^Viewfinder source " + key + r" BGRA (\d+) ", log, re.M)
+        assert len(values) == 1 and int(values[0]) > 28, (key, values)
     photos = []
     hashes = {}
     for key in ["25-still-forward", "26-metal-forward", "27-still-mirror", "28-metal-mirror"]:

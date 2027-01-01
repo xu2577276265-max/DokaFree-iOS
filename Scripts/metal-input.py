@@ -18,9 +18,37 @@ def prepare(camera, view):
             let status = CVPixelBufferCreate(kCFAllocatorDefault, bitmap.width, bitmap.height,
                 kCVPixelFormatType_32BGRA, options as CFDictionary, &storage)
             guard status == kCVReturnSuccess, let buffer = storage else { fatalError("No BGRA buffer") }
-            pipeline.context.render(CIImage(cgImage: bitmap), to: buffer,
-                bounds: CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height),
-                colorSpace: CGColorSpaceCreateDeviceRGB())
+            // Model captureOutput: the producer has already finished writing
+            // a valid BGRA buffer. Do not use the GPU under test to prepare
+            // its own input. Measure the actual bytes before the hand-off.
+            let brightness: Int = {
+                guard CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else {
+                    fatalError("Cannot prepare BGRA input")
+                }
+                defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+                let row = CVPixelBufferGetBytesPerRow(buffer)
+                let flags = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+                guard let address = CVPixelBufferGetBaseAddress(buffer),
+                      let context = CGContext(data: address, width: bitmap.width, height: bitmap.height,
+                                              bitsPerComponent: 8, bytesPerRow: row,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: flags) else {
+                    fatalError("No writable BGRA input")
+                }
+                context.draw(bitmap, in: CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height))
+                context.flush()
+                let bytes = address.assumingMemoryBound(to: UInt8.self)
+                var total = 0, count = 0
+                for y in stride(from: 0, to: bitmap.height, by: 8) {
+                    for x in stride(from: 0, to: bitmap.width, by: 8) {
+                        let i = y * row + x * 4
+                        total += Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
+                        count += 3
+                    }
+                }
+                return total / max(1, count)
+            }()
+            precondition(brightness > 28)
+            sampleMeter = "BGRA " + String(brightness) + " " + (pipeline.device?.name ?? "missing")
             let video = pipeline.cropToAspect(CIImage(cvPixelBuffer: buffer), ratio: aspectRatio)
             let output = pipeline.apply(to: video, params: params, includeGrain: false)
             frameLock.lock()
@@ -34,9 +62,13 @@ def prepare(camera, view):
     for source, token in [(camera, slot), (view, marker)]:
         assert source.count(token) == 1
         assert source.rfind(tag, 0, source.index(token)) > source.rfind("#endif", 0, source.index(token))
-    updated = camera.replace(slot, replacement)
+    property_line = "@Published private(set) var sampleFrame: UIImage?"
+    value = ".accessibilityValue(fullLengthStatus(state))"
+    assert camera.count(property_line) == view.count(value) == 1
+    updated = camera.replace(slot, replacement).replace(property_line, property_line + '\n    private(set) var sampleMeter = "reference"')
     assert updated.split("// MARK: - Metal viewfinder")[1] == camera.split("// MARK: - Metal viewfinder")[1]
     adapted = view.replace(marker, "        if camera.sampleFrame != nil || camera.latestCIImage != nil { return true }")
+    adapted = adapted.replace(value, '.accessibilityValue(camera.sampleMeter)')
     return updated, adapted
 
 
