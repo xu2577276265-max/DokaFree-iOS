@@ -10,7 +10,7 @@ def check(path, kind):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     hashes = path.parent / 'SHA256SUMS'
     assert hashes.exists(), 'No checksum file'
-    assert hashes.read_text().split()[0].lower()==digest, 'Checksum mismatch'
+    assert hashes.read_text(encoding='utf8').split()[0].lower()==digest, 'Checksum mismatch'
     with zipfile.ZipFile(path) as z:
         assert z.testzip() is None
         prefix = 'Payload/DokaFree.app/'

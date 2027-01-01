@@ -73,7 +73,7 @@ def bundle(report, folder, gallery, ipa):
     assert budget > 350_000
     receipts = {}
     files = {int(p.name[:2]): p for p in gallery.glob("[0-9][0-9]-*.png")}
-    required = [30, 29, 31, 32, 33, 34, 35, 12, 18, 9, 16, 5, 3, 1, 2, 6]
+    required = [30, 29, 31, 32, 33, 34, 35, 12, 18, 9, 16, 5, 3, 1, 2, 6, 10, 11, 17]
     for test, numbers in [("sequence", [21]), ("picker", [22, 23, 24]),
                           ("metal", [26, 28]), ("photos", [19, 20])]:
         if test in report or test + "27" in report:
@@ -85,7 +85,7 @@ def bundle(report, folder, gallery, ipa):
     for n in (29, 31, 32, 33, 34, 35, 12, 18, 9):
         weights[n] = 41
     remaining = sum(weights.get(n, 26) for n in required)
-    optional = [17, 14, 15, 10, 11, 8, 13, 4, 7, 25, 27]
+    optional = [14, 15, 8, 13, 4, 7, 25, 27]
     for n in required + optional:
         if n not in files and n in optional:
             continue

@@ -28,10 +28,12 @@ ARTIFACTS = {
     "verification": "DokaFree-verification", "repeat": "DokaFree-repeat-tests",
     "native": "DokaFree-native-vision", "photos": "DokaFree-photos",
     "picker": "DokaFree-picker", "metal": "DokaFree-metal",
+    "updategrid": "DokaFree-update",
     "sequence": "DokaFree-sequence", "fullsize": "DokaFree-fullsize",
 }
 SYSTEMS = {"ios26": [], "ios26Intel": [], "ios27": ["--ios27"], "compat": ["--compat"], "up": ["--upgrade"]}
 EXTRA = {"nativeArm": "native", "nativeIntel": "native", "metal27": "metal", "picker27": "picker",
+         "grid26": "updategrid", "grid27": "updategrid",
          "photos": "photos", "sequence": "sequence", "fullsize": "fullsize", "metal": "metal", "picker": "picker"}
 
 
@@ -109,6 +111,30 @@ def save_gallery(path):
     shutil.copyfile(path, GALLERY / path.name)
 
 
+def project_receipt(path):
+    """Record the generated project and check membership in the sources phases."""
+    with zipfile.ZipFile(path) as archive:
+        names = [k for k in archive.namelist() if not k.endswith("/")]
+        project = {k: hashlib.sha256(archive.read(k)).hexdigest() for k in names
+                   if k.startswith("DokaFree.xcodeproj/")}
+        data = archive.read("DokaFree.xcodeproj/project.pbxproj").decode()
+        sources = [Path(k).name for k in names if k.startswith(("DokaFree/", "Tests/", "UITests/"))
+                   and k.endswith(".swift") and k != "Tests/CompositionCoreTest.swift"]
+    assert len(sources) == len(set(sources))
+    phases = data.split("/* Begin PBXSourcesBuildPhase section */")[1].split(
+        "/* End PBXSourcesBuildPhase section */")[0]
+    assert phases.count(" in Sources */") == len(sources)
+    members = {}
+    for filename in sorted(sources):
+        key = re.escape(filename)
+        [ref] = re.findall(r"([0-9A-F]{24}) /\* " + key + r" \*/ = \{isa = PBXFileReference;", data)
+        [entry] = re.findall(r"([0-9A-F]{24}) /\* " + key +
+                             r" in Sources \*/ = \{isa = PBXBuildFile; fileRef = " + ref + " ", data)
+        assert phases.count(entry + " /* " + filename + " in Sources */,") == 1
+        members[filename] = [ref, entry]
+    return dict(files=project, swift=members)
+
+
 def verify_simulator(tag, run, commit, directory):
     check("delivery", run, commit, *SYSTEMS[tag])
     check("offline", run, commit)
@@ -138,6 +164,7 @@ def verify_simulator(tag, run, commit, directory):
         row["gradeChange"] = screens["16-portrait-print.png"]["grade"]["mean_channel_difference"]
         row["styles"] = screens["30-portrait-styles.png"]["versusClassic"]
         row["closestStylePair"] = screens["30-portrait-styles.png"]["closest"]
+        row["faceAreas"] = screens["30-portrait-styles.png"]["faceAreas"]
         row["previewGrade"] = screens["33-style-graded.png"]["preview"]
         row["cropWidthRatio"] = screens["35-portrait-crop.png"]["widthRatio"]
     if tag == "up":
@@ -189,6 +216,7 @@ def main():
         if tag in SYSTEMS:
             result[tag] = verify_simulator(tag, run, commits[run], directory)
             if run == primary:
+                result["project"] = project_receipt(directory / "xcode/DokaFree-Xcode.zip")
                 for path in sorted((directory / "verification/screens").glob("[0-9][0-9]-*.png")):
                     save_gallery(path)
         else:
@@ -199,6 +227,9 @@ def main():
                 host = (directory / "native/host.txt").read_text().splitlines()
                 assert host[0] == ("arm64" if tag == "nativeArm" else "x86_64") and host[1].startswith("26.")
                 record["host"] = host
+            elif part == "updategrid":
+                major = "27." if tag == "grid27" else "26."
+                assert all(p["os"].startswith(major) for p in record["passes"])
             elif tag == "photos":
                 for case in record["passes"][0]:
                     save_gallery(directory / "photos" / case["screenshot"])

@@ -70,7 +70,20 @@ if "16-portrait-print.png" in records:
         closest = min(row["mean_channel_difference"] for row in comparisons)
         assert closest > 1 and min(row["fraction_modified_over_2"] for row in comparisons) > 0.2, comparisons
         values = [row["mean_channel_difference"] for row in comparisons[:5]]
-        records["30-portrait-styles.png"].update(closest=closest,versusClassic=values)
+        # These rectangles belong only to the fixed public 512px test photo.
+        # Check visible tonal detail in the same facial area for every look.
+        # They are never used by the camera or its Vision implementation.
+        areas = []
+        for patch in crops:
+            face = patch[60:120,137:191]
+            eyes = patch[65:79,138:187].astype(float) @ np.array([0.2126,0.7152,0.0722])
+            near_white = float((face >= 250).all(axis=2).mean())
+            near_black = float((face <= 5).all(axis=2).mean())
+            span = float(np.percentile(eyes,95)-np.percentile(eyes,5))
+            assert near_white < 0.08 and near_black < 0.08 and span > 50, (near_white,near_black,span)
+            areas.append(dict(nearWhite=round(near_white,6),nearBlack=round(near_black,6),
+                              eyeRange=round(span,2),meanRGB=[round(v,2) for v in face.mean(axis=(0,1)).tolist()]))
+        records["30-portrait-styles.png"].update(closest=closest,versusClassic=values,faceAreas=areas)
         print("Six style comparison, closest pair and five differences from classic",closest,values)
     if "35-portrait-crop.png" in records:
         # The same square portrait is opened in three independent UI tests.
