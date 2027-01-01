@@ -1,20 +1,20 @@
 name: Check Romy, the Metal viewfinder, full-size portraits or the photo picker
 on:
   push:
-    branches: [verify/sequence, verify/fullsize, verify/picker, verify/picker26, verify/metal]
+    branches: [verify/sequence, verify/fullsize, verify/picker, verify/picker26, verify/metal, verify/metal27]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   sequence:
     if: github.event.repository.private == false
-    runs-on: ${{ github.ref_name == 'verify/picker' && 'xcode-27' || 'macos-26-intel' }}
+    runs-on: ${{ (github.ref_name == 'verify/picker' || github.ref_name == 'verify/metal27') && 'xcode-27' || 'macos-26-intel' }}
     timeout-minutes: 55
     env:
       DOKA_SIMULATOR_MODEL: iPhone 12 Pro Max
-      DOKA_IOS_MAJOR: ${{ github.ref_name == 'verify/picker' && '27' || '26' }}
+      DOKA_IOS_MAJOR: ${{ (github.ref_name == 'verify/picker' || github.ref_name == 'verify/metal27') && '27' || '26' }}
       DOKA_SIMULATOR_JOBS: "2"
-      DOKA_TEST: ${{ github.ref_name == 'verify/metal' && 'metal' || github.ref_name == 'verify/fullsize' && 'fullsize' || startsWith(github.ref_name, 'verify/picker') && 'picker' || 'sequence' }}
+      DOKA_TEST: ${{ startsWith(github.ref_name, 'verify/metal') && 'metal' || github.ref_name == 'verify/fullsize' && 'fullsize' || startsWith(github.ref_name, 'verify/picker') && 'picker' || 'sequence' }}
     steps:
       - uses: actions/checkout@v6
         with:
