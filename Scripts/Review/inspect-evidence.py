@@ -22,7 +22,10 @@ for file in sorted([*root.glob("[0-9][0-9]-*.png"),*root.glob("original-[0-9][0-
     with Image.open(file) as img:
         w,h=img.size
         print(file.name,w,h,digest[:15])
-        assert w>=600 and h>=700
+        if short_name == "40-portrait-light.png":
+            assert (w, h) == (1584, 690)
+        else:
+            assert w>=600 and h>=700
         assert img.mode in ("RGBA","RGB")
         assert max(b-a for a,b in img.getextrema()[:3])>=100
         records[file.name]={'width':w,'height':h,'sha256':digest}
@@ -59,6 +62,29 @@ if "16-portrait-print.png" in records:
         d=np.abs(a-b)
         return {"mean_channel_difference":round(float(d.mean()),4),
                 "fraction_modified_over_2":round(float((d.max(axis=2)>2).mean()),5)}
+    if "40-portrait-light.png" in records:
+        sheet = rgb(root/"40-portrait-light.png")
+        # The center and right prints share identical film parameters and
+        # metering. Only the optional face chroma blend differs.
+        base = sheet[90:594,540:1044]
+        protected = sheet[90:594,1056:1560]
+        face = np.s_[76:165,180:267]
+        diff = measurements(base[face], protected[face])
+        outside = measurements(base[290:], protected[290:])
+        print("Portrait chroma inside face and outside mask",diff,outside)
+        assert diff["mean_channel_difference"] > 0.03, diff
+        assert outside["mean_channel_difference"] < 0.05, outside
+        records["40-portrait-light.png"].update(face=diff, background=outside)
+        best = rgb(root/"38-burst-choice.png")
+        alternate = rgb(root/"39-burst-alternate.png")
+        assert best.shape == alternate.shape
+        h,w = best.shape[:2]
+        # Inspect the image, away from button selection indicators and text.
+        region = np.s_[int(.23*h):int(.36*h),int(.38*w):int(.62*w)]
+        change = measurements(best[region], alternate[region])
+        print("Switching burst original changes preview",change)
+        assert change["mean_channel_difference"]>10 and change["fraction_modified_over_2"]>0.40, change
+        records["39-burst-alternate.png"].update(preview=change)
     if "30-portrait-styles.png" in records:
         sheet = rgb(root/"30-portrait-styles.png")
         assert sheet.shape == (990,1230,3)

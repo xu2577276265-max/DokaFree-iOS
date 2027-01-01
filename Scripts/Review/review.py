@@ -188,6 +188,9 @@ def verify_simulator(tag, run, commit, directory):
         row["faceAreas"] = screens["30-portrait-styles.png"]["faceAreas"]
         row["previewGrade"] = screens["33-style-graded.png"]["preview"]
         row["cropWidthRatio"] = screens["35-portrait-crop.png"]["widthRatio"]
+        row["alternateFrameChange"] = screens["39-burst-alternate.png"]["preview"]
+        row["colorOnFace"] = screens["40-portrait-light.png"]["face"]
+        row["colorElsewhere"] = screens["40-portrait-light.png"]["background"]
     if tag == "up":
         for f in ["before-update.txt", "after-update.txt"]:
             shutil.copyfile(first / f, report / f)

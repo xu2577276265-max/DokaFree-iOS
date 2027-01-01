@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
-# Compare the app installed by 1.3's tests with the shipping 1.4 app in place.
+# Upgrade the delivered 1.4 build to 1.5 on the same simulator without erasing it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]] || exit 2
 [[ "$DOKA_VERIFY_UPDATE" == 1 && "$DOKA_SIMULATOR_MODEL" == 'iPhone 12 Pro Max' ]] || exit 2
 [[ "$DOKA_IOS_MAJOR" == 26 || "$DOKA_IOS_MAJOR" == 27 ]] || exit 2
 export DOKA_VERIFY_SAVED_PREFERENCES=1
-old=079b93fae2da0036714f6a4358ae46aab053e4e8
-new=d36f7097f25b98f11a1f59e72d4cc22c7f868ba6
+old=d36f7097f25b98f11a1f59e72d4cc22c7f868ba6
+new="$(git rev-parse HEAD)"
 out="$PWD/build/update"
 work="$(mktemp -d "$RUNNER_TEMP/upgrade.XXXXXX")"
 mkdir -p "$out" "$work/legacy" "$work/current"
-git diff --exit-code "$new" HEAD -- DokaFree Tests UITests project.yml
-for sha in "$old" "$new" HEAD; do
+for sha in "$old" "$new"; do
     git rev-parse "$sha" "$sha:DokaFree" "$sha:Tests" "$sha:UITests" "$sha:project.yml"
 done | tee "$out/source.txt"
 git archive "$old" DokaFree Tests UITests project.yml | tar -xf - -C "$work/legacy"
-git archive HEAD DokaFree Tests UITests project.yml | tar -xf - -C "$work/current"
+git archive "$new" DokaFree Tests UITests project.yml | tar -xf - -C "$work/current"
 cp Scripts/FinalStyleGridTests.swift "$work/current/Tests/"
 for stage in legacy current; do
     cp Scripts/UpgradeSettingsTests.swift "$work/$stage/Tests/"
@@ -65,10 +64,10 @@ assert a["failedTests"]==a["expectedFailures"]==a["skippedTests"]==0
 print("Verified",d["modelName"],d["osVersion"],a["passedTests"])
 PY
         if [[ "$stage" == legacy ]]; then
-            grep -F 'UPGRADE_PREFS 1.3.0 build 5 six nondefault settings' "$prefix.log"
+            grep -F 'UPGRADE_PREFS 1.4.0 build 6 six nondefault settings' "$prefix.log"
             python3 Scripts/check-update.py "$device" before "$app" "$run/update.json" | tee "$prefix.txt"
         else
-            grep -F 'UPGRADE_PREFS 1.4.0 build 6 six nondefault settings' "$prefix.log"
+            grep -F 'UPGRADE_PREFS 1.5.0 build 7 six nondefault settings' "$prefix.log"
             grep -E '^EFFECT_GRID 140 ' "$prefix.log"
             grep -E '^EFFECT_EXPORT 36 ' "$prefix.log"
             python3 Scripts/check-update.py "$device" after "$app" "$run/update.json" | tee "$prefix-post.txt"

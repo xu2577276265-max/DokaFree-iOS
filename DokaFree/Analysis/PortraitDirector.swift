@@ -83,8 +83,8 @@ struct PortraitReadings: Equatable {
             }
             return min(1, Double(sum) / Double(max(1, count * 73)))
         }
-        r.left = clutter(2, x - margin)
-        r.right = clutter(x + margin, w - 3)
+        r.left = clutter(2, min(w - 3, x - margin))
+        r.right = clutter(max(2, x + margin), w - 3)
         // Look for a narrow, persistent pair of contrasting vertical edges
         // above the crown. One horizontal horizon or hairline is insufficient.
         let top = max(0, y - Int(1.6 * fh)), bottom = y - Int(0.88 * fh)

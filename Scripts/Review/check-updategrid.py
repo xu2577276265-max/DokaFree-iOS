@@ -1,4 +1,4 @@
-"""Read XCTest summaries and pixel data for the 1.3 to 1.4 transition."""
+"""Read XCTest summaries and pixel data for the 1.4 to 1.5 transition."""
 from pathlib import Path
 import json
 import math
@@ -27,19 +27,19 @@ def trees(sha):
                                    text=True).splitlines()
 
 
-baseline = "079b93fae2da0036714f6a4358ae46aab053e4e8"
+baseline = "d36f7097f25b98f11a1f59e72d4cc22c7f868ba6"
 app = commit(Path("build") / ("run-" + primary), "iphone")
 instrumented = commit(root, "updategrid")
 same_app(instrumented, "HEAD", ["UpgradeSettingsTests.swift", "FinalStyleGridTests.swift",
                                 "test-upgrade-effects.sh", "check-update.py"])
 assert trees(instrumented)[1:] == trees(app)[1:]
-assert (data / "source.txt").read_text().splitlines() == trees(baseline) + trees(app) + trees(instrumented)
+assert (data / "source.txt").read_text().splitlines() == trees(baseline) + trees(instrumented)
 report = dict(run=run, app=app, previous=baseline, commit=instrumented, passes=[])
 end = 0
 devices = set()
 for n in range(1, 4):
     current = {}
-    for phase, version, build, expected in [("legacy", "1.3.0", "5", 1), ("current", "1.4.0", "6", 3)]:
+    for phase, version, build, expected in [("legacy", "1.4.0", "6", 1), ("current", "1.5.0", "7", 3)]:
         prefix = f"pass-{n}-{phase}"
         outcome = json.loads((data / (prefix + ".json")).read_bytes())
         assert outcome["result"] == "Passed"

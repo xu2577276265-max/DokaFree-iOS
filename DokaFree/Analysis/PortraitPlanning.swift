@@ -85,13 +85,14 @@ struct PortraitReadiness {
         else if reading.clipped > 0.25 { warning = "脸部高光过亮，换个角度" }
         else if (reading.light ?? 1) < 0.105 { warning = "脸部太暗，试着面向光源" }
         else if (rotation ?? 0) > 0.36 { warning = "稳住手机再拍" }
+        else if obstructed { warning = state.poseAdvice.isEmpty ? "先避开人物旁的干扰" : state.poseAdvice }
         else { warning = "" }
         if warning == prior { repeats = min(3, repeats + 1) } else { prior = warning; repeats = 1 }
         state.captureWarning = warning
         if state.locked && !warning.isEmpty {
             state.locked = false
             state.score = min(state.score, 79)
-            state.cue = repeats >= 2 ? warning : "稍等，检查人物清晰度"
+            state.cue = repeats >= 2 || obstructed ? warning : "稍等，检查人物清晰度"
         }
     }
 }
@@ -144,7 +145,7 @@ struct PortraitLens {
     func allowed(_ steps: [Double], current: Double) -> [Double] {
         steps.filter { step in
             guard step >= 1, step <= 2.5 else { return false }
-            if dim { return step == 1 || (current < 1 && step == current) }
+            if dim { return step == 1 }
             if front { return step <= 1.5 }
             return true
         }

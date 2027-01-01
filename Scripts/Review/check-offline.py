@@ -33,13 +33,16 @@ with zipfile.ZipFile(project) as z:
     assert 'VNClassifyImageRequest' in combined and 'VNCalculateImageAestheticsScoresRequest' in combined
     assert 'VNRecognizeTextRequest' in combined and 'VNDetectFaceLandmarksRequest' in combined
     assert 'VNGeneratePersonSegmentationRequest()' in combined
+    assert 'VNDetectFaceCaptureQualityRequest()' in combined
+    assert 'PortraitTrigger()' in combined and 'PortraitPlanner()' in combined
+    assert 'CIColorBlendMode' in combined
     assert 'CIColorCube' in combined and 'PortraitCrop.proposals(' in combined
     assert 'watermark' not in combined.lower()
     assert 'XCRemoteSwiftPackageReference' not in z.read('DokaFree.xcodeproj/project.pbxproj').decode()
 with zipfile.ZipFile(ipa) as z:
     prefix='Payload/DokaFree.app/'
     plist=plistlib.loads(z.read(prefix+'Info.plist'))
-    assert (plist['CFBundleShortVersionString'], plist['CFBundleVersion']) == ('1.4.0','6')
+    assert (plist['CFBundleShortVersionString'], plist['CFBundleVersion']) == ('1.5.0','7')
     assert 'NSAppTransportSecurity' not in plist and 'LSApplicationQueriesSchemes' not in plist
     assert not any('Location' in key or 'Microphone' in key or 'Tracking' in key for key in plist)
     assert not any(n.endswith(('.dylib','.appex','.swift','.tflite','.mobileprovision')) or '.framework/' in n for n in z.namelist())

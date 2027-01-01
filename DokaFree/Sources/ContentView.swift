@@ -429,6 +429,7 @@ struct ContentView: View {
             }
             if camera.showAR {
                 if portrait && camera.showPoseAdvice && !state.poseAdvice.isEmpty && height > 395 &&
+                    state.poseAdvice != (camera.armed ? camera.automaticCue : state.cue) &&
                     (!camera.armed || state.subjectClutter) {
                     Label(state.poseAdvice, systemImage: state.subjectClutter ? "exclamationmark.circle" : "person.fill")
                         .font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.78)

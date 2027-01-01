@@ -102,7 +102,10 @@ final class VisionAnalyzer: @unchecked Sendable {
             let interval = photographerId == "romy" ? (framing == .full ? 230 : 155) : 100
             nextAnalysis = now + .milliseconds(interval)
             // Pull only when a frame is accepted. No per-sample main-queue callbacks.
-            let motion = motionManager.deviceMotion
+            let motion = motionManager.deviceMotion.flatMap { reading -> CMDeviceMotion? in
+                let age = ProcessInfo.processInfo.systemUptime - reading.timestamp
+                return (-0.05...0.30).contains(age) ? reading : nil
+            }
             let gravity = motion?.gravity
             let spin = motion.map { hypot(hypot($0.rotationRate.x, $0.rotationRate.y), $0.rotationRate.z) }
             let roll = gravity.flatMap { Self.roll(from: $0) }

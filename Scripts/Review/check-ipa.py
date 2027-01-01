@@ -40,8 +40,10 @@ def check(path, kind):
             if info['CFBundleShortVersionString'] >= '1.2.0':
                 for api in (b'VNDetectHumanBodyPoseRequest', b'VNDetectFaceLandmarksRequest'):
                     assert api in exe,api
-            if info['CFBundleShortVersionString'] == '1.4.0':
-                assert info['CFBundleVersion'] == '6'
+            if info['CFBundleShortVersionString'] in ('1.4.0','1.5.0'):
+                assert info['CFBundleVersion'] == ('7' if info['CFBundleShortVersionString']=='1.5.0' else '6')
+                if info['CFBundleShortVersionString']=='1.5.0':
+                    assert b'VNDetectFaceCaptureQualityRequest' in exe
                 # Short Swift literals can be encoded as instruction operands.
                 # Verify the cube name from the matching source archive instead.
                 for api in (b'VNGeneratePersonSegmentationRequest', b'CIDissolveTransition'):

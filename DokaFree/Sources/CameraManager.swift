@@ -791,6 +791,7 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
             if automatic && (self.activeDevice?.isAdjustingFocus != false ||
+                             self.activeDevice?.isAdjustingExposure != false ||
                              self.activeDevice?.isRampingVideoZoom != false) {
                 self.failProcessing("镜头正在调整，已取消自动拍摄")
                 return
@@ -1125,7 +1126,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         } else if let tele = telephotoZoom, tele <= 2.5, measured.recommendedZoom > 1 {
             measured.recommendedZoom = tele
         }
-        if autoPortraitZoom, !isSaving, now - frameTime <= 0.6, now >= manualFocusUntil,
+        if autoPortraitZoom, !isSaving, (!armed || measured.detectedFaces.count == 1),
+           measured.captureWarning.isEmpty, now - frameTime <= 0.6, now >= manualFocusUntil,
            let step = zoomPlan.next(measured, framing: portraitFraming,
                                     current: zoomDisplayFactor, steps: availableZoomSteps,
                                     at: now, lens: optics) {

@@ -7,6 +7,7 @@ final class PortraitDirectorTests: XCTestCase {
     private var good: CompositionState {
         var s = CompositionState.initial
         s.portraitBox = face
+        s.detectedFaces = [face]
         s.hasSubject = true
         s.portraitFaceCount = 1
         s.locked = true
@@ -125,7 +126,7 @@ final class PortraitDirectorTests: XCTestCase {
     }
 
     func testTriggerRejectsEveryUnsafeConditionAndLongFrameGaps() {
-        for i in 0...14 {
+        for i in 0...18 {
             var trigger = PortraitTrigger()
             trigger.arm(at: 0)
             var state = good
@@ -142,6 +143,10 @@ final class PortraitDirectorTests: XCTestCase {
             case 9: state.portraitSilhouette = true
             case 10: state.levelOk = false
             case 11: state.portraitBox = nil
+            case 15: state.detectedFaces = []
+            case 16: state.detectedFaces = [.null]
+            case 17: state.portraitClarity = .infinity
+            case 18: state.portraitClarity = .nan
             default: break
             }
             for j in 0..<120 {
@@ -163,6 +168,61 @@ final class PortraitDirectorTests: XCTestCase {
         }
         XCTAssertEqual(t.update(.initial, at: 6, fresh: true, focusing: false), .expired)
         XCTAssertEqual(t.update(good, at: 6.2, fresh: true, focusing: false), .off)
+    }
+
+    func testTriggerCannotFollowAnotherFaceEvenWithPin() {
+        let bystander = face.offsetBy(dx: -0.34, dy: 0)
+        for next in [[face, bystander], [bystander], [face.insetBy(dx: 0.06, dy: 0.06)]] {
+            var trigger = PortraitTrigger()
+            trigger.arm(at: 1)
+            var state = good
+            state.pinnedFace = face
+            for n in 0...7 {
+                XCTAssertNotEqual(trigger.update(state, at: 1 + Double(n)/5, fresh: true, focusing: false), .fire)
+            }
+            state.detectedFaces = next
+            XCTAssertEqual(trigger.update(state, at: 2.62, fresh: true, focusing: false), .expired)
+            XCTAssertFalse(trigger.armed)
+            XCTAssertEqual(trigger.update(good, at: 2.85, fresh: true, focusing: false), .off)
+        }
+    }
+
+    func testObstructionCannotShowGreenOrFire() {
+        var ready = PortraitReadiness()
+        var state = good
+        state.poseAdvice = "头顶有竖线，向左侧移一点"
+        ready.apply(&state, eyes: .open, reading: PortraitReadings(clarity: 0.8),
+                    rotation: 0, validLevel: true, obstructed: true)
+        XCTAssertFalse(state.locked)
+        XCTAssertEqual(state.cue, state.poseAdvice)
+        var trigger = PortraitTrigger()
+        trigger.arm(at: 0)
+        for n in 0...20 {
+            XCTAssertEqual(trigger.update(state, at: Double(n)/5, fresh: true, focusing: false), .waiting(state.cue))
+        }
+        XCTAssertEqual(trigger.update(good, at: 4.2, fresh: true, focusing: false), .countdown(2))
+    }
+
+    func testBlinkOrFocusAtLastInstantStartsANewCountdown() {
+        for reason in 0...4 {
+            for frame in 1...8 {
+                var trigger = PortraitTrigger()
+                trigger.arm(at: 0)
+                var fires = [Int]()
+                for n in 0...38 {
+                    var state = good
+                    let interrupted = n == frame
+                    if interrupted && reason == 0 { state.portraitEyesOpen = false }
+                    if interrupted && reason == 1 { state.portraitStill = false }
+                    if interrupted && reason == 2 { state.portraitClarity = 0.02 }
+                    let outcome = trigger.update(state, at: Double(n)/5, fresh: !interrupted || reason != 3,
+                                                 focusing: interrupted && reason == 4)
+                    if outcome == .fire { fires.append(n) }
+                }
+                XCTAssertEqual(fires.count, 1)
+                XCTAssertGreaterThanOrEqual(fires.first ?? 0, frame + 9)
+            }
+        }
     }
 
     func testBestMomentPrefersMatchingOpenClearSubjectAndStableTies() {

@@ -83,6 +83,9 @@ final class FinalStyleGridTests: XCTestCase {
         XCTAssertEqual(camera.portraitFinish, .classic)
         XCTAssertEqual(camera.portraitPlacement, .automatic)
         XCTAssertFalse(camera.hasPortraitPin)
+        XCTAssertFalse(camera.armed)
+        XCTAssertFalse(camera.bestOfThree)
+        XCTAssertTrue(camera.showPoseAdvice)
         let fx = PortraitFinish(style: .sunset, strength: 1)
         let pipeline = camera.pipeline
         var count = 0

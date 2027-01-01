@@ -34,6 +34,10 @@ for n in range(1,4):
     assert contents.count("Full body standing.jpg faces 1 ankles true") == 2
     assert contents.count("Full body portrait.png faces 1 ankles false") == 2
     assert contents.count("Eye landmarks confirmed portrait.png") == 2
+    assert contents.count("Moment check ") == 2
+    for crop in ("true", "false"):
+        [quality] = re.findall(r"Moment check " + crop + r" eyes open quality ([0-9.]+) direction ", contents)
+        assert 0 < float(quality) <= 1
     assert contents.count("Portrait preview ") == 2
     masks = {}
     for line in contents.splitlines():

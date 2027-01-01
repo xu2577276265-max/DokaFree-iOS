@@ -29,8 +29,8 @@ final class UpgradeSettingsTests: XCTestCase {
         XCTAssertEqual(host.bundleIdentifier, "com.dokafree.camera")
         let version = try XCTUnwrap(host.infoDictionary?["CFBundleShortVersionString"] as? String)
         let build = try XCTUnwrap(host.infoDictionary?["CFBundleVersion"] as? String)
-        if version == "1.3.0" {
-            XCTAssertEqual(build, "5")
+        if version == "1.4.0" {
+            XCTAssertEqual(build, "6")
             let legacy = CameraManager()
             XCTAssertEqual(legacy.portraitFraming, .half)
             XCTAssertTrue(legacy.showGrid && legacy.autoRetouch && legacy.autoPortraitZoom)
@@ -50,10 +50,10 @@ final class UpgradeSettingsTests: XCTestCase {
                 consecutive = diskCount() == 6 ? consecutive + 1 : 0
             }
             print("UPGRADE_COMMIT_SECONDS", ProcessInfo.processInfo.systemUptime - start, "stable", consecutive)
-            XCTAssertEqual(consecutive, 4, "The 1.3 preference file was not ready on the simulator")
+            XCTAssertEqual(consecutive, 4, "The 1.4 preference file was not ready on the simulator")
         } else {
-            XCTAssertEqual(version, "1.4.0")
-            XCTAssertEqual(build, "6")
+            XCTAssertEqual(version, "1.5.0")
+            XCTAssertEqual(build, "7")
         }
         let values = UserDefaults.standard.persistentDomain(forName: "com.dokafree.camera") ?? [:]
         print("UPGRADE_SNAPSHOT", version, "disk", diskCount(), "defaults", matches(values))

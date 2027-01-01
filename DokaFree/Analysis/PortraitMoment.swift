@@ -11,6 +11,7 @@ struct PortraitTrigger {
     private var start: TimeInterval?
     private var previous: TimeInterval?
     private var anchor: CGRect?
+    private var lastFace: CGRect?
     private var frames = 0
     private var seen = false
     var armed: Bool { deadline != nil }
@@ -25,6 +26,7 @@ struct PortraitTrigger {
         previous = nil
         frames = 0
         anchor = nil
+        lastFace = nil
     }
 
     mutating func update(_ state: CompositionState, at now: TimeInterval, fresh: Bool, focusing: Bool) -> Step {
@@ -33,18 +35,30 @@ struct PortraitTrigger {
             self = Self()
             return .expired
         }
-        if state.pinLost || state.portraitFaceCount > 1 || (seen && !state.hasSubject) {
+        // A pin affects framing only. It must never hide a second person from
+        // the opt-in shutter. Do not transfer consent across a jump in position.
+        let face = state.detectedFaces.first
+        let jumped = lastFace.map { prior in
+            guard let face else { return true }
+            return !face.intersects(prior) || face.height > prior.height * 1.8 || prior.height > face.height * 1.8
+        } ?? false
+        if state.pinLost || state.portraitFaceCount > 1 || state.detectedFaces.count > 1 ||
+            jumped || (seen && (!state.hasSubject || state.portraitFaceCount != 1)) {
             self = Self()
             return .expired
         }
-        if state.hasSubject { seen = true }
+        if state.hasSubject && state.portraitFaceCount == 1 { seen = true }
+        lastFace = face
         guard fresh, state.hasSubject, state.portraitFaceCount == 1,
+              let face, face.width > 0, face.height > 0,
+              CGRect(x: 0, y: 0, width: 1, height: 1).contains(face),
               state.locked, state.levelOk, state.portraitStill, !state.portraitSilhouette,
               state.captureWarning.isEmpty, !state.subjectClutter, !focusing,
-              state.portraitEyesOpen, let clarity = state.portraitClarity, clarity >= 0.20,
+              state.portraitEyesOpen, let clarity = state.portraitClarity, (0.20...1).contains(clarity),
               let box = state.portraitBox, box.width > 0, box.height > 0,
               CGRect(x: 0, y: 0, width: 1, height: 1).contains(box) else {
             restart()
+            lastFace = face
             if !state.locked { return .waiting(state.cue) }
             if !state.captureWarning.isEmpty { return .waiting(state.captureWarning) }
             if state.subjectClutter { return .waiting(state.poseAdvice) }

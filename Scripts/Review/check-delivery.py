@@ -28,7 +28,7 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
     assert trees == revision(*(commit + ":" + p for p in ["DokaFree", "Tests", "UITests", "project.yml"]))
     assert trees == revision(*(f"HEAD:{p}" for p in ["DokaFree", "Tests", "UITests", "project.yml"]))
     expected = (v / "cases.txt").read_text().splitlines()
-    assert len(expected) == len(set(expected)) >= 65
+    assert len(expected) == len(set(expected)) >= 88
     declared = sorted(name for base in ["Tests", "UITests"]
         for p in Path(base).glob("*Tests.swift")
         for name in re.findall(r"func (test\w+)\(", p.read_text(encoding="utf8")))
@@ -44,7 +44,17 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
                       "testAutoZoomNeverChangesAGreenCompositionOrFollowsAWalkingSubject",
                       "testPinChangePlacementAndRelease", "testPinSuspendsOnAmbiguityAndNeverReassignsAfterLoss",
                       "testSixPortraitStylesOnSameOriginal", "testCameraStylesAndSeparateFlash",
-                      "testStudioCompareApplyAndRestore", "testOfferPortraitCropThenRestoreOriginal"]:
+                      "testStudioCompareApplyAndRestore", "testOfferPortraitCropThenRestoreOriginal",
+                      "testSeparateBusySideFromFaceAndPole", "testCompareThreePlansAndRespectUserChoice",
+                      "testShoulderWristAndAnglePriority", "testRotationInvariantEyelidsAndAmbiguity",
+                      "testBlinkBlurAndShakeRejectLockWithoutLosingPrimaryCue",
+                      "testOneShotFiresOnceThenCannotRepeat", "testTriggerRejectsEveryUnsafeConditionAndLongFrameGaps",
+                      "testTriggerCannotFollowAnotherFaceEvenWithPin", "testObstructionCannotShowGreenOrFire",
+                      "testBlinkOrFocusAtLastInstantStartsANewCountdown",
+                      "testVirtualCameraCrossoverAndLowLightPolicy", "testRomySmartPlanAndOneShotGuard",
+                      "testRomyBurstAlternatives", "testBurstRanksRealPortraitAboveDefocusAndDarkness",
+                      "testChromaProtectionKeepsFilmOutsideFaceAndRespectsMonochrome",
+                      "testSideFillOnlyLiftsShadedCheek", "testRomyLocalizedColorOnPublicPortrait"]:
         assert any(case.endswith(" " + essential + "]") for case in expected), essential
     summary = []
     screens = set()
@@ -66,7 +76,7 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
                 return result
             old,new=app_receipt('before'),app_receipt('after')
             assert (old['version'],old['build'])==('1.0.0','1')
-            assert (new['version'],new['build'])==('1.4.0','6')
+            assert (new['version'],new['build'])==('1.5.0','7')
             assert new['executable']!=old['executable']
             upgrade_info=dict(old=old,new=new,persistentTestFile=True)
             archive.write(v/'screens/00-original-simulator.png','update/00-original-simulator.png')
@@ -99,7 +109,7 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
             pics = {p.name for p in (directory / "screens").glob("[0-9][0-9]-*.png")}
             if n == 1 and upgrade:
                 pics.remove('00-original-simulator.png')
-            assert {int(p[:2]) for p in pics} == set(range(1,19)) | set(range(29,36))
+            assert {int(p[:2]) for p in pics} == set(range(1,19)) | set(range(29,41))
             if n == 1:
                 screens = pics
             assert pics == screens
