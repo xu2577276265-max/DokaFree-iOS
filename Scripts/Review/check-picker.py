@@ -20,6 +20,8 @@ def tree(rev):
         ['DokaFree','Tests','UITests','project.yml']]],text=True).splitlines()
 commit=receipt(run,'picker')
 app=receipt(main,'iphone')
+from source_identity import same_app
+same_app(commit, 'HEAD', ['SystemPickerTests.swift'])
 root=base/('run-'+run)
 folder=root/'picker'
 assert (folder/'source.txt').read_text().splitlines()==tree(commit)
@@ -42,6 +44,11 @@ for n in range(1,4):
     log=(folder/(prefix+'.log')).read_text(encoding='utf8',errors='replace')
     assert log.count(" testOpenSystemPickerAndPreviewPortrait]' passed")==1
     assert log.count('Picker passed: system photo, portrait, original, two recommendations, grade, close')==1
+    assert log.count('Picker confirmed the same image on two screenshots')==1
+    seconds=re.findall(r'^Studio original matched after selection (\S+)',log,re.M)
+    assert len(seconds)==1 and float(seconds[0])>=0
+    matches=re.findall(r'^Studio print mean difference (\S+)',log,re.M)
+    assert matches and float(matches[-1])<23
     assert (folder/(prefix+'.txt')).read_text().strip()=='Picker: photo count and file hashes unchanged'
     proof={}
     thumbnails=[]
@@ -58,7 +65,8 @@ for n in range(1,4):
     assert float(delta.mean())>1 and float((delta.max(axis=2)>2).mean())>.2
     report['passes'].append(dict(model=device['modelName'],os=device['osVersion'],
         start=result['startTime'],end=previous,screens=proof,photoHashesUnchanged=True,
-        difference=round(float(delta.mean()),4)))
+        difference=round(float(delta.mean()),4),studioMatch=round(float(matches[-1]),3),
+        simulatorWait=round(float(seconds[0]),3)))
 (root/'picker-report.json').write_text(json.dumps(report,indent=2),encoding='utf8')
 print('System Photos picker, original library files and regrade verified',
       [row['difference'] for row in report['passes']])

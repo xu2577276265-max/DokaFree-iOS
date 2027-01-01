@@ -30,7 +30,7 @@ ARTIFACTS = {
     "picker": "DokaFree-picker", "metal": "DokaFree-metal",
     "sequence": "DokaFree-sequence", "fullsize": "DokaFree-fullsize",
 }
-SYSTEMS = {"ios26": [], "ios27": ["--ios27"], "compat": ["--compat"], "up": ["--upgrade"]}
+SYSTEMS = {"ios26": [], "ios26Intel": [], "ios27": ["--ios27"], "compat": ["--compat"], "up": ["--upgrade"]}
 EXTRA = {"nativeArm": "native", "nativeIntel": "native", "metal27": "metal", "picker27": "picker",
          "photos": "photos", "sequence": "sequence", "fullsize": "fullsize", "metal": "metal", "picker": "picker"}
 
@@ -138,6 +138,8 @@ def verify_simulator(tag, run, commit, directory):
         row["gradeChange"] = screens["16-portrait-print.png"]["grade"]["mean_channel_difference"]
         row["styles"] = screens["30-portrait-styles.png"]["versusClassic"]
         row["closestStylePair"] = screens["30-portrait-styles.png"]["closest"]
+        row["previewGrade"] = screens["33-style-graded.png"]["preview"]
+        row["cropWidthRatio"] = screens["35-portrait-crop.png"]["widthRatio"]
     if tag == "up":
         for f in ["before-update.txt", "after-update.txt"]:
             shutil.copyfile(first / f, report / f)
@@ -216,6 +218,9 @@ def main():
         save(OUT / (tag + ".json"), result[tag])
     hashes = {result[tag]["casesSHA256"] for tag in SYSTEMS if tag in inputs}
     assert len(hashes) <= 1
+    if "ios26Intel" in inputs:
+        assert all(p["architecture"]=="x86_64" for p in result["ios26Intel"]["passes"])
+        assert all(p["architecture"]=="arm64" for p in result["ios26"]["passes"])
     result["screens"] = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in GALLERY.glob("*.png")}
     save(OUT / "report.json", result)
     bundle(result, OUT, GALLERY, BUILD / ("run-" + primary) / "iphone/DokaFree-unsigned.ipa")

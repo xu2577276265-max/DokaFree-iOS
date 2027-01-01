@@ -72,6 +72,32 @@ if "16-portrait-print.png" in records:
         values = [row["mean_channel_difference"] for row in comparisons[:5]]
         records["30-portrait-styles.png"].update(closest=closest,versusClassic=values)
         print("Six style comparison, closest pair and five differences from classic",closest,values)
+    if "35-portrait-crop.png" in records:
+        # The same square portrait is opened in three independent UI tests.
+        # Look at the rendered image, not the menu label or accessibility value.
+        # Detect its horizontal extent against the dark studio background.
+        spans = {}
+        regions = {}
+        for key in ["09-portrait.png","33-style-graded.png","35-portrait-crop.png"]:
+            shot = rgb(root/key)
+            h,w = shot.shape[:2]
+            strip = shot[int(h*0.23):int(h*0.38)]
+            visible = (np.abs(strip-np.array([16,16,19],dtype=np.int16)).max(axis=2)>18).mean(axis=0)
+            edges = np.flatnonzero(visible>0.20)
+            assert len(edges) and edges[0]>0.08*w and edges[-1]<0.92*w, key
+            assert abs((edges[0]+edges[-1])/2 - w/2)<w*0.02, key
+            spans[key] = int(edges[-1]-edges[0]+1)
+            regions[key] = strip[:,int(w*0.32):int(w*0.68)].copy()
+        base_span=spans["09-portrait.png"]
+        assert base_span>0.5*w and abs(spans["33-style-graded.png"]-base_span)<0.02*w,spans
+        ratio=spans["35-portrait-crop.png"]/base_span
+        assert 0.73<ratio<0.77, spans
+        colour=measurements(regions["09-portrait.png"],regions["33-style-graded.png"])
+        assert colour["mean_channel_difference"]>1 and colour["fraction_modified_over_2"]>0.20,colour
+        records["33-style-graded.png"].update(preview=colour)
+        records["35-portrait-crop.png"].update(originalWidth=base_span,croppedWidth=spans["35-portrait-crop.png"],
+                                               widthRatio=round(ratio,5))
+        print("Studio grade and square-to-portrait width",colour,spans)
     proof=rgb(root/"16-portrait-print.png")
     assert proof.shape==(704,1096,3)
     original=proof[96:608,24:536]
