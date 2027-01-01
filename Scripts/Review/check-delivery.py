@@ -28,7 +28,7 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
     assert trees == revision(*(commit + ":" + p for p in ["DokaFree", "Tests", "UITests", "project.yml"]))
     assert trees == revision(*(f"HEAD:{p}" for p in ["DokaFree", "Tests", "UITests", "project.yml"]))
     expected = (v / "cases.txt").read_text().splitlines()
-    assert len(expected) == len(set(expected)) >= 88
+    assert len(expected) == len(set(expected)) >= 89
     declared = sorted(name for base in ["Tests", "UITests"]
         for p in Path(base).glob("*Tests.swift")
         for name in re.findall(r"func (test\w+)\(", p.read_text(encoding="utf8")))
@@ -51,6 +51,7 @@ def inspect(run, commit, upgrade=False, ios27=False, compat=False):
                       "testOneShotFiresOnceThenCannotRepeat", "testTriggerRejectsEveryUnsafeConditionAndLongFrameGaps",
                       "testTriggerCannotFollowAnotherFaceEvenWithPin", "testObstructionCannotShowGreenOrFire",
                       "testBlinkOrFocusAtLastInstantStartsANewCountdown",
+                      "testOneBlinkPreservesPositionButNeverGrantsShutterPermission",
                       "testVirtualCameraCrossoverAndLowLightPolicy", "testRomySmartPlanAndOneShotGuard",
                       "testRomyBurstAlternatives", "testBurstRanksRealPortraitAboveDefocusAndDarkness",
                       "testChromaProtectionKeepsFilmOutsideFaceAndRespectsMonochrome",

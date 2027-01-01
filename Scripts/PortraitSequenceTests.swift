@@ -38,6 +38,9 @@ final class PortraitSequenceTests: XCTestCase {
         let observation = try XCTUnwrap(result)
         print("Romy frame", observation.portraitFaceCount, observation.subject.x,
               observation.subject.y, observation.portraitBox as Any, observation.cue)
+        print("Romy check", "eyes", observation.portraitEyesOpen, "sharpness",
+              observation.portraitClarity ?? -1, "hold", observation.holdPortraitAlignment,
+              "warning", observation.captureWarning, "advice", observation.poseAdvice)
         return observation
     }
 
@@ -76,17 +79,32 @@ final class PortraitSequenceTests: XCTestCase {
         var stability = PortraitStability()
         var voice = PortraitVoice()
         var ready = CompositionState.initial
-        for i in 0..<3 {
+        var alignedFrames = 0
+        for i in 0..<7 {
             if i > 0 { try await Task.sleep(nanoseconds: 220_000_000) }
             let detected = try await measure(aligned, with: analyzer)
             let time = 2 + Double(i) * 0.22
-            XCTAssertTrue(detected.locked, detected.cue)
+            alignedFrames += 1
+            XCTAssertEqual(detected.portraitFaceCount, 1)
+            XCTAssertLessThan(hypot(detected.target.x - detected.subject.x, detected.target.y - detected.subject.y), 0.061)
             XCTAssertNil(planner.next(detected, framing: .half, current: chosen, steps: steps, at: time))
             ready = stability.update(detected, at: time)
-            XCTAssertEqual(ready.locked, i == 2)
-            XCTAssertEqual(voice.prompt(ready, at: time), i == 2 ? ready.cue : nil)
+            let prompt = voice.prompt(ready, at: time)
+            if !detected.captureWarning.isEmpty {
+                XCTAssertFalse(ready.locked, "A warning must stop the shutter even if the position is correct")
+                XCTAssertFalse(prompt?.contains("按下快门") == true)
+            }
+            if ready.locked {
+                XCTAssertGreaterThanOrEqual(i, 2)
+                XCTAssertTrue(detected.locked && detected.captureWarning.isEmpty)
+                XCTAssertEqual(prompt, ready.cue)
+                break
+            }
+            XCTAssertFalse(prompt?.contains("按下快门") == true)
         }
+        XCTAssertTrue(ready.locked)
         XCTAssertEqual(ready.cue, "已对齐 · 按下快门")
+        print("Romy confirmed position samples", alignedFrames)
         try await exerciseDirector(aligned, ready: ready, analyzer: analyzer)
         let pipeline = FilmPipeline()
         let film = AIPhotographer.byId("romy").defaultFilterId
@@ -96,12 +114,13 @@ final class PortraitSequenceTests: XCTestCase {
         XCTAssertNotEqual(try XCTUnwrap(output.pngData()), try XCTUnwrap(aligned.pngData()))
         try await Task.sleep(nanoseconds: 220_000_000)
         let blank = try await measure(frame(nil), with: analyzer)
-        let lost = stability.update(blank, at: 2.66)
+        let releaseTime = 2 + Double(alignedFrames + 6) * 0.22
+        let lost = stability.update(blank, at: releaseTime)
         XCTAssertFalse(lost.hasSubject)
         XCTAssertFalse(lost.locked)
         XCTAssertEqual(lost.score, 0)
-        XCTAssertNil(voice.prompt(lost, at: 2.66))
-        XCTAssertNil(planner.next(lost, framing: .half, current: chosen, steps: steps, at: 2.66))
+        XCTAssertNil(voice.prompt(lost, at: releaseTime))
+        XCTAssertNil(planner.next(lost, framing: .half, current: chosen, steps: steps, at: releaseTime))
         try attach([(distant, start, "1× · \(start.cue)"),
                     (enlarged, guide, "\(chosen.formatted())× · \(guide.cue)"),
                     (aligned, ready, ready.cue),

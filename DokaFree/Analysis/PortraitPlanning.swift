@@ -89,10 +89,14 @@ struct PortraitReadiness {
         else { warning = "" }
         if warning == prior { repeats = min(3, repeats + 1) } else { prior = warning; repeats = 1 }
         state.captureWarning = warning
+        state.holdPortraitAlignment = state.locked && eyes == .closed && repeats == 1 &&
+            !obstructed && reading.clipped <= 0.25 && (reading.clarity ?? 0) >= 0.20 &&
+            (reading.light ?? 0) >= 0.105 && (rotation ?? 0) < 0.18
         if state.locked && !warning.isEmpty {
             state.locked = false
             state.score = min(state.score, 79)
-            state.cue = repeats >= 2 || obstructed ? warning : "稍等，检查人物清晰度"
+            if state.holdPortraitAlignment { state.cue = "保持这个位置…" }
+            else { state.cue = repeats >= 2 || obstructed ? warning : "稍等，检查人物清晰度" }
         }
     }
 }

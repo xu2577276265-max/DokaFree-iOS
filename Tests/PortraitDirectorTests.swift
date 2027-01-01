@@ -125,6 +125,31 @@ final class PortraitDirectorTests: XCTestCase {
         XCTAssertFalse(engine.armed)
     }
 
+    func testOneBlinkPreservesPositionButNeverGrantsShutterPermission() {
+        for duration in 1...2 {
+            var alignment = PortraitStability()
+            var checks = PortraitReadiness()
+            var trigger = PortraitTrigger()
+            trigger.arm(at: 0)
+            let quality = PortraitReadings(light: 0.52, clarity: 0.6)
+            for i in 0...(duration + 3) {
+                var frame = good
+                let blink = (1...duration).contains(i)
+                checks.apply(&frame, eyes: blink ? .closed : .open, reading: quality,
+                             rotation: 0.05, validLevel: true, obstructed: false)
+                let time = Double(i) / 5
+                let decision = alignment.update(frame, at: time)
+                XCTAssertEqual(decision.locked, i >= (duration == 1 ? 2 : 5))
+                if blink {
+                    XCTAssertFalse(decision.cue.contains("按下"))
+                    XCTAssertFalse(decision.portraitEyesOpen)
+                    XCTAssertFalse(decision.captureWarning.isEmpty)
+                }
+                XCTAssertNotEqual(trigger.update(decision, at: time, fresh: true, focusing: false), .fire)
+            }
+        }
+    }
+
     func testTriggerRejectsEveryUnsafeConditionAndLongFrameGaps() {
         for i in 0...18 {
             var trigger = PortraitTrigger()

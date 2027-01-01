@@ -266,6 +266,8 @@ public struct CompositionState: Equatable, Sendable {
     public var planReason = ""
     public var poseAdvice = ""
     public var captureWarning = ""
+    // A blink can interrupt exposure even though the framing has not changed.
+    var holdPortraitAlignment = false
     public var portraitLight: Double?
     public var portraitStill = false
     public var portraitEyesOpen = false
@@ -296,7 +298,7 @@ struct PortraitStability {
     private var frames = 0
 
     mutating func update(_ observation: CompositionState, at now: TimeInterval) -> CompositionState {
-        guard observation.hasSubject, observation.locked else {
+        guard observation.hasSubject, observation.locked || observation.holdPortraitAlignment else {
             self = PortraitStability()
             return observation
         }
@@ -310,7 +312,13 @@ struct PortraitStability {
         }
         previous = now
         frames += 1
+        // Keep the positional sample, but never show green, vibrate or say
+        // "ready" on a frame vetoed by the exposure checks.
         var stable = observation
+        guard observation.locked, observation.captureWarning.isEmpty else {
+            stable.locked = false
+            return stable
+        }
         stable.locked = frames >= 3 && now - (start ?? now) >= 0.28
         stable.cue = stable.locked ? "已对齐 · 按下快门" : "保持这个位置…"
         return stable
