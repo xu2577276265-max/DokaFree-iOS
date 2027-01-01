@@ -13,7 +13,8 @@ jobs:
   review:
     if: github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    # The two in-place upgrade runs may still be using their simulators.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v6
         with:

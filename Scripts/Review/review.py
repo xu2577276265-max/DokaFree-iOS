@@ -67,6 +67,27 @@ def api(path, token, raw=False):
             time.sleep(2 ** attempt)
 
 
+def wait_for_updates(inputs, token):
+    """Wait only for the two pinned, already submitted tests in this build."""
+    pending = {tag: inputs[tag] for tag in ("grid26", "grid27") if tag in inputs}
+    deadline = time.monotonic() + 60 * 60
+    while pending:
+        for tag, number in list(pending.items()):
+            assert re.fullmatch("[1-9][0-9]+", number)
+            run = api("runs/" + number, token)
+            assert run["id"] == int(number)
+            assert run["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+            assert run["head_branch"] == "verify/update" + tag[-2:]
+            print("Upgrade input", tag, number, run["status"], run["conclusion"], flush=True)
+            if run["status"] == "completed":
+                assert run["conclusion"] == "success", (tag, number, run["conclusion"])
+                del pending[tag]
+        if pending:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Unfinished upgrade inputs: " + str(pending))
+            time.sleep(45)
+
+
 def retrieve(run, keys, token):
     assert re.fullmatch("[1-9][0-9]+", run)
     meta = api("runs/" + run, token)
@@ -198,6 +219,7 @@ def main():
     primary = str(config.pop("package"))
     inputs = {tag: str(n) for tag, n in config.items()}
     assert len(set(inputs.values())) == len(inputs)
+    wait_for_updates(inputs, token)
     commits = {}
     if primary not in inputs.values():
         commits[primary], _ = retrieve(primary, ["iphone", "xcode"], token)

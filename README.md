@@ -28,6 +28,8 @@
 
 ## 在 Windows 和 iPhone 上使用
 
+已有本地 1.4 试拍包时，直接用 `Doka-iPhone/1.4/DokaFree-1.4.ipa`，从第 3 步开始。要获取这次测试对应的 Xcode 工程，可在 [1.4 构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions/runs/53090085679) 选择 `DokaFree-Xcode`。Actions 文件有保留期限，过期后可用本仓库重新生成。
+
 1. 打开 [构建记录](https://github.com/xu2577276265-max/DokaFree-iOS/actions)，原版对照选 **Verify original Doka Free**，AI 版选 **Build Doka Free iOS IPA**。
 2. 下载对应的 `DokaFree-original` 或 `DokaFree-iOS-IPA` 文件，解压后得到 `DokaFree-unsigned.ipa`。
 3. 在 iTunes 能看到 iPhone 后，按住 **Shift** 单击 Windows 托盘的 AltServer 图标，选择 **Sideload .ipa…** 和自己的设备，再选人像版 IPA。[直接安装](https://faq.altstore.io/release-notes/altserver)的免费签名每 7 天需手动重装。也可用 AltStore Classic 管理续签。[完整操作步骤](Docs/Windows安装.md)
