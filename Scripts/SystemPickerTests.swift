@@ -31,13 +31,15 @@ final class SystemPickerTests: XCTestCase {
         ctx.interpolationQuality = .high
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
         let source = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-        return Array(UnsafeBufferPointer(start: source, count: width * height * 4))
+        return withExtendedLifetime(ctx) {
+            Array(UnsafeBufferPointer(start: source, count: width * height * 4))
+        }
     }
 
     // PHPicker replaces its accessibility elements as thumbnails arrive.
     // Use one immutable screenshot at a time. Locate only the known, square
     // test portrait across the grid, never a guessed first item or a fixed tap.
-    private func portraitPosition(_ target: [UInt8]) throws -> CGVector? {
+    private func portraitPosition(_ target: [UInt8], near candidate: CGVector? = nil) throws -> CGVector? {
         let w = 214, h = 463
         let screen = try pixels(XCUIScreen.main.screenshot().image, width: w, height: h)
         // Average the same 8 x 8 cells as the reference instead of comparing
@@ -70,8 +72,20 @@ final class SystemPickerTests: XCTestCase {
                                     y0 * step + x0 * 3, area, (j * 8 + i) * 4))
                 }
             }
-            for y in stride(from: 24, through: h - size, by: 2) {
-                for x in stride(from: 0, through: w - size, by: 2) {
+            // Confirm a previous visual match within its existing 3% window,
+            // on a *new* screenshot. Do not scan unrelated cells again.
+            var x0 = 0, y0 = 24, x1 = w - size, y1 = h - size
+            if let candidate {
+                let left = Int((candidate.dx * CGFloat(w)).rounded()) - size / 2
+                let top = Int((candidate.dy * CGFloat(h)).rounded()) - size / 2
+                x0 = max(x0, (left - 8) & ~1)
+                y0 = max(y0, (top - 16) & ~1)
+                x1 = min(x1, left + 8)
+                y1 = min(y1, top + 16)
+            }
+            guard x0 <= x1 && y0 <= y1 else { continue }
+            for y in stride(from: y0, through: y1, by: 2) {
+                for x in stride(from: x0, through: x1, by: 2) {
                     let base = y * step + x * 3
                     var distance = 0
                     for (a, b, c, d, area, ref) in samples {
@@ -105,15 +119,20 @@ final class SystemPickerTests: XCTestCase {
             }
         }
         let target = sums.map { UInt8($0 / 4096) }
-        let deadline = ProcessInfo.processInfo.systemUptime + 90
-        var last: CGVector?
+        let deadline = ProcessInfo.processInfo.systemUptime + 120
         repeat {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
-            let current = try portraitPosition(target)
-            if let last, let current, abs(current.dx-last.dx) < 0.03, abs(current.dy-last.dy) < 0.03 {
-                return current
+            if let first = try portraitPosition(target) {
+                // The system can deliver its first thumbnail late. Finish
+                // checking that candidate even if the search budget expired
+                // while the full-screen comparison was running.
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+                if let second = try portraitPosition(target, near: first),
+                   abs(second.dx - first.dx) < 0.03, abs(second.dy - first.dy) < 0.03 {
+                    print("Picker confirmed the same image on two screenshots")
+                    return second
+                }
             }
-            last = current
         } while ProcessInfo.processInfo.systemUptime < deadline
         return nil
     }
