@@ -88,7 +88,8 @@ if [[ $status -eq 0 ]]; then
         05-film-prints 06-photographers 07-composition 08-camera-controls \
         09-portrait 10-landscape 11-night 12-portrait-guide 13-portrait-framing \
         14-portrait-close 15-portrait-full 16-portrait-print 17-portrait-standing 18-portrait-settings \
-        29-subject-pin 30-portrait-styles 31-live-style 32-style-palette 33-style-graded; do
+        29-subject-pin 30-portrait-styles 31-live-style 32-style-palette 33-style-graded \
+        34-portrait-reframe 35-portrait-crop; do
         if [[ ! -s "$out/screens/$image.png" ]]; then
             echo "::error::Missing screenshot $image"
             status=1

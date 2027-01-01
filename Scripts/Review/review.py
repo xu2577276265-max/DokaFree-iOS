@@ -120,7 +120,7 @@ def verify_simulator(tag, run, commit, directory):
     if restart.exists():
         content = restart.read_text(errors="replace")
         assert re.search(r"Timed out waiting for AX loaded notification|Timed out while loading Accessibility\.", content)
-        assert "Executed 40 tests, with 0 failures" in content
+        assert re.search(r"Executed ([4-9]\d|[1-9]\d{2,}) tests, with 0 failures", content)
         assert not re.search(r"Test Case '.*DokaFreeUITests\.|Test Case '.*' failed|XCTAssert.*failed", content)
     record["casesSHA256"] = hashlib.sha256((first / "cases.txt").read_bytes()).hexdigest()
     for n, row in enumerate(record["passes"], 1):
@@ -132,6 +132,8 @@ def verify_simulator(tag, run, commit, directory):
         row["arcY"] = [screens[f"{i}-portrait-{kind}.png"]["targetArc"]["y"]
                        for i, kind in [(12, "guide"), (14, "close"), (15, "full")]]
         row["gradeChange"] = screens["16-portrait-print.png"]["grade"]["mean_channel_difference"]
+        row["styles"] = screens["30-portrait-styles.png"]["versusClassic"]
+        row["closestStylePair"] = screens["30-portrait-styles.png"]["closest"]
     if tag == "up":
         for f in ["before-update.txt", "after-update.txt"]:
             shutil.copyfile(first / f, report / f)

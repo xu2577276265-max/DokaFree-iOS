@@ -247,6 +247,36 @@ final class DokaFreeUITests: XCTestCase {
     }
 
     @MainActor
+    func testOfferPortraitCropThenRestoreOriginal() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)))
+        let open = app.buttons["studio.crop"]
+        XCTAssertTrue(open.waitForExistence(timeout: 45))
+        open.tap()
+        let vertical = app.buttons["crop.vertical"]
+        XCTAssertTrue(vertical.waitForExistence(timeout: 75))
+        vertical.tap()
+        XCTAssertTrue(vertical.isSelected)
+        snapshot("34-portrait-reframe")
+        let apply = app.buttons["crop.apply"]
+        apply.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "竖幅人像"),
+                                                object: open)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 35), .completed)
+        XCTAssertTrue(app.buttons["studio.films"].label.contains("原图直出"))
+        snapshot("35-portrait-crop")
+        open.tap()
+        let original = app.buttons["crop.original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 25))
+        original.tap()
+        apply.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "AI 构图"),
+                                                 object: open)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 35), .completed)
+        XCTAssertTrue(app.buttons["studio.save"].isEnabled)
+    }
+
+    @MainActor
     func testStudioCompareApplyAndRestore() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
         let app = try launch(with: XCTUnwrap(UIImage(contentsOfFile: url.path)))

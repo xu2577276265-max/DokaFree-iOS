@@ -224,15 +224,15 @@ struct ContentView: View {
                     viewfinderImage
                         .contentShape(Rectangle())
                     FinderTouches(canSelect: camera.showAR && camera.selectedPhotographerId == "romy") { point in
-                            guard width > 0, height > 0 else { return }
-                            focusPoint = point
-                            camera.focus(at: CGPoint(
-                                x: max(0, min(1, point.y / height)),
-                                y: max(0, min(1, 1 - point.x / width))
-                            ))
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-                                if focusPoint == point { focusPoint = nil }
-                            }
+                        guard width > 0, height > 0 else { return }
+                        focusPoint = point
+                        camera.focus(at: CGPoint(
+                            x: max(0, min(1, point.y / height)),
+                            y: max(0, min(1, 1 - point.x / width))
+                        ))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                            if focusPoint == point { focusPoint = nil }
+                        }
                     } select: { point in
                         guard width > 0, height > 0 else { return }
                         camera.pinPortrait(at: CGPoint(x: point.x / width, y: point.y / height))

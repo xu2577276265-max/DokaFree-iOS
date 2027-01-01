@@ -18,6 +18,15 @@ struct CapturedPhoto: Identifiable {
     var exposureEV = 0.0
     var autoRetouch = true
     var finish: PortraitFinish = .classic
+    var crop: PortraitCrop?
+
+    func source(for selection: PortraitCrop?) -> UIImage? {
+        guard let selection else { return originalImage }
+        guard let cg = originalImage.cgImage,
+              CGRect(x: 0, y: 0, width: cg.width, height: cg.height).contains(selection.pixels),
+              let slice = cg.cropping(to: selection.pixels) else { return nil }
+        return UIImage(cgImage: slice, scale: originalImage.scale, orientation: .up)
+    }
 
     var estimatedBytes: Int {
         func bytes(_ image: UIImage) -> Int {
@@ -37,7 +46,13 @@ final class CameraManager: NSObject, ObservableObject {
     @Published private(set) var isSaving = false
     @Published private(set) var cameraError: String?
     @Published private(set) var availableZoomSteps: [Double] = []
-    @Published var selectedFilterId = "doka_portrait" { didSet { updatePreview() } }
+    @Published var selectedFilterId = "doka_portrait" {
+        didSet {
+            if (selectedFilterId == "natural" || FilmPreset.byId(selectedFilterId).params.mono)
+                && portraitFinish.style != .classic { portraitFinish = .classic }
+            updatePreview()
+        }
+    }
     @Published private(set) var portraitFinish: PortraitFinish = .classic {
         didSet { updatePreview() }
     }
@@ -542,26 +557,32 @@ final class CameraManager: NSObject, ObservableObject {
 
     func applyZoom(_ displayFactor: Double, automatic: Bool = false) {
         guard isReady, !isProcessing, availableZoomSteps.contains(displayFactor) else { return }
+        let before = pinAnchor
+        let projected = before.flatMap {
+            PortraitPin(box: $0).projected(from: zoomDisplayFactor, to: displayFactor)
+        }
+        if before != nil && projected == nil {
+            showToast("主角会出框，请先移到画面中间")
+            return
+        }
         if !automatic && showAR && selectedPhotographerId == "romy" && autoPortraitZoom {
             autoPortraitZoom = false
             savePrefs()
             showToast("手动变焦 · 点倍率旁的「手动」恢复自动")
         }
-        let projected = pinAnchor.flatMap {
-            PortraitPin(box: $0).projected(from: zoomDisplayFactor, to: displayFactor)
-        }
-        if pinAnchor != nil && projected == nil {
-            showToast("主角会出框，请先移到画面中间")
-            return
-        }
         zoomSettlesAt = ProcessInfo.processInfo.systemUptime + 0.85
         resetComposition(pin: projected, delay: 0.85)
         let token = generation
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice,
-                  self.setZoom(displayFactor, on: device, animated: true) else { return }
+            guard let self, let device = self.activeDevice else { return }
+            let changed = self.setZoom(displayFactor, on: device, animated: true)
             DispatchQueue.main.async {
-                if token == self.generation { self.zoomDisplayFactor = displayFactor }
+                guard token == self.generation else { return }
+                if changed {
+                    self.zoomDisplayFactor = displayFactor
+                } else if self.pinAnchor == projected {
+                    self.resetComposition(pin: before)
+                }
             }
         }
     }
@@ -698,15 +719,33 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func regradePhoto(id: String, newFilterId: String, finish newFinish: PortraitFinish? = nil) {
+    func framingOptions(for photo: CapturedPhoto) async -> [PortraitCrop] {
+        await withCheckedContinuation { response in
+            imageQueue.async { [pipeline] in
+                let choices = autoreleasepool { pipeline.portraitFrames(photo.originalImage) }
+                response.resume(returning: choices)
+            }
+        }
+    }
+
+    enum FramingChange { case keep, replace(PortraitCrop?) }
+
+    func regradePhoto(id: String, newFilterId: String, finish newFinish: PortraitFinish? = nil,
+                      framing: FramingChange = .keep) {
         guard !isProcessing, let photo = album.first(where: { $0.id == id }) else { return }
         let finish = (newFinish ?? photo.finish).applicable(to: newFilterId)
-        guard photo.filterId != newFilterId || photo.finish != finish else { return }
+        let crop: PortraitCrop?
+        switch framing {
+        case .keep: crop = photo.crop
+        case .replace(let replacement): crop = replacement
+        }
+        guard photo.filterId != newFilterId || photo.finish != finish || photo.crop != crop else { return }
         isProcessing = true
         imageQueue.async { [weak self] in
             guard let self else { return }
-            let result = autoreleasepool {
-                self.pipeline.grade(photo.originalImage, filterId: newFilterId,
+            let result: UIImage? = autoreleasepool {
+                guard let source = photo.source(for: crop) else { return nil }
+                return self.pipeline.grade(source, filterId: newFilterId,
                                     photographerId: photo.photographerId, exposureEV: photo.exposureEV,
                                     autoRetouch: photo.autoRetouch,
                                     portraitMetering: !photo.isImported && photo.photographerId == "romy",
@@ -719,6 +758,7 @@ final class CameraManager: NSObject, ObservableObject {
                 var changed = photo
                 changed.filterId = newFilterId
                 changed.finish = finish
+                changed.crop = crop
                 changed.finalImage = result
                 self.album[index] = changed
                 self.trimAlbum(keeping: id)

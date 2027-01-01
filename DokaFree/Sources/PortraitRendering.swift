@@ -4,6 +4,30 @@ import UIKit
 import Vision
 
 extension FilmPipeline {
+    /// Resolve eyes and ankle positions on demand from the upright original.
+    /// Failed or ambiguous detections do not cause a speculative center crop.
+    func portraitFrames(_ original: UIImage) -> [PortraitCrop] {
+        guard let cg = original.cgImage else { return [] }
+        let source = CIImage(cgImage: cg)
+        let ratio = min(1, 768 / CGFloat(max(cg.width, cg.height)))
+        let small = source.transformed(by: CGAffineTransform(scaleX: ratio, y: ratio), highQualityDownsample: true)
+        guard let frame = context.createCGImage(small, from: small.extent.integral, format: .RGBA8,
+                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return [] }
+        let handler = makeVisionHandler(frame)
+        func perform(_ request: VNRequest) -> Bool {
+            #if targetEnvironment(simulator)
+            configureSimulatorVision(request)
+            #endif
+            do { try handler.perform([request]); return true } catch { return false }
+        }
+        let detector = VNDetectFaceRectanglesRequest()
+        guard perform(detector), let faces = detector.results, !faces.isEmpty else { return [] }
+        let portrait = PortraitVision.measure(faces: faces, framing: .half, perform: perform)
+        let body = portrait.faces.count == 1 ?
+            PortraitVision.measure(faces: faces, framing: .full, perform: perform).body : nil
+        return PortraitCrop.proposals(size: source.extent.size, faces: portrait.faces, body: body)
+    }
+
     /// A matte comes from the oriented, ungraded original, never from a
     /// preview frame. No masks are written to the camera roll or disk.
     func personMatte(_ original: CIImage) -> CIImage? {
@@ -111,7 +135,7 @@ extension FilmPipeline {
     /// chosen look never compounds the previous effect or decodes six originals.
     func styleThumbnails(for photo: CapturedPhoto, filterId: String, strength: Double,
                          side: CGFloat = 384) -> [PortraitStyle: UIImage] {
-        guard let cg = photo.originalImage.cgImage else { return [:] }
+        guard let cg = photo.source(for: photo.crop)?.cgImage else { return [:] }
         let scale = min(1, side / CGFloat(max(cg.width, cg.height)))
         let raw = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: scale, y: scale),
                                                   highQualityDownsample: true)

@@ -59,6 +59,19 @@ if "16-portrait-print.png" in records:
         d=np.abs(a-b)
         return {"mean_channel_difference":round(float(d.mean()),4),
                 "fraction_modified_over_2":round(float((d.max(axis=2)>2).mean()),5)}
+    if "30-portrait-styles.png" in records:
+        sheet = rgb(root/"30-portrait-styles.png")
+        assert sheet.shape == (990,1230,3)
+        crops = []
+        for i in range(6):
+            x,y = 24 + (i%3)*402, 94 + (i//3)*448
+            crops.append(sheet[y+2:y+376,x+2:x+376])
+        comparisons = [measurements(a,b) for a,b in combinations(crops,2)]
+        closest = min(row["mean_channel_difference"] for row in comparisons)
+        assert closest > 1 and min(row["fraction_modified_over_2"] for row in comparisons) > 0.2, comparisons
+        values = [row["mean_channel_difference"] for row in comparisons[:5]]
+        records["30-portrait-styles.png"].update(closest=closest,versusClassic=values)
+        print("Six style comparison, closest pair and five differences from classic",closest,values)
     proof=rgb(root/"16-portrait-print.png")
     assert proof.shape==(704,1096,3)
     original=proof[96:608,24:536]
