@@ -8,7 +8,7 @@ import UIKit
 struct CapturedPhoto: Identifiable {
     let id: String
     let createdAt: Date
-    let originalImage: UIImage
+    var originalImage: UIImage
     var finalImage: UIImage
     var filterId: String
     let photographerId: String
@@ -19,6 +19,7 @@ struct CapturedPhoto: Identifiable {
     var autoRetouch = true
     var finish: PortraitFinish = .classic
     var crop: PortraitCrop?
+    var burst: PortraitBurst?
 
     func source(for selection: PortraitCrop?) -> UIImage? {
         guard let selection else { return originalImage }
@@ -34,6 +35,7 @@ struct CapturedPhoto: Identifiable {
             return cg.bytesPerRow * cg.height
         }
         return bytes(originalImage) + (originalImage === finalImage ? 0 : bytes(finalImage))
+            + (burst?.estimatedBytes ?? 0)
     }
 }
 
@@ -115,6 +117,29 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var spokenGuidance = false {
         didSet { stopSpeaking() }
     }
+    @Published var bestOfThree = false {
+        didSet { UserDefaults.standard.set(bestOfThree, forKey: "doka_best_three") }
+    }
+    @Published var showPoseAdvice = true {
+        didSet { UserDefaults.standard.set(showPoseAdvice, forKey: "doka_pose_coach") }
+    }
+    @Published private(set) var armed = false
+    @Published private(set) var countdown: Int?
+    @Published private(set) var automaticCue = ""
+    @Published private(set) var burstProgress = ""
+    @Published private(set) var telephotoZoom: Double?
+    private var trigger = PortraitTrigger()
+    private var triggerID = UUID()
+    private var manualFocusUntil = 0.0
+    private var compositionID = 0
+    private var armStarted = Double.infinity
+    private var lowLight = false
+    private var darkFrames = 0
+    var canArm: Bool {
+        showAR && isReady && wantsRunning && selectedPhotographerId == "romy" &&
+        !isProcessing && !isSaving && flashMode == .off
+    }
+    var burstEnabled: Bool { bestOfThree && selectedPhotographerId == "romy" && flashMode == .off }
     @Published var enableHaptics = true
     @Published var flashMode: AVCaptureDevice.FlashMode = .off
     @Published private(set) var availableFlashModes: [AVCaptureDevice.FlashMode] = []
@@ -135,7 +160,21 @@ final class CameraManager: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var activeDevice: AVCaptureDevice?
     private var wideReferenceZoom: CGFloat = 1
-    private var pendingCapture: (id: Int64, recipe: Recipe, data: Data?)?
+    private final class Pending {
+        let recipe: Recipe
+        let count: Int
+        let flash: AVCaptureDevice.FlashMode
+        var id: Int64 = 0
+        var data: Data?
+        var payloads: [Data] = []
+        var stopAfterCurrent = false
+        init(recipe: Recipe, count: Int, flash: AVCaptureDevice.FlashMode) {
+            self.recipe = recipe
+            self.count = count
+            self.flash = flash
+        }
+    }
+    private var pendingCapture: Pending?
 
     private var wantsRunning = false
     private var requestingAccess = false
@@ -217,6 +256,7 @@ final class CameraManager: NSObject, ObservableObject {
         let sceneLabel: String
         let score: Int
         let finish: PortraitFinish
+        var subject: CGRect? = nil
     }
 
     private struct Preview: Equatable {
@@ -288,7 +328,10 @@ final class CameraManager: NSObject, ObservableObject {
         refreshPortrait()
     }
 
-    private func resetComposition(pin: CGRect? = nil, delay: Double = 0) {
+    private func resetComposition(pin: CGRect? = nil, delay: Double = 0, keepArmed: Bool = false) {
+        compositionID &+= 1
+        if keepArmed { trigger.restart(); countdown = nil; automaticCue = "等变焦停稳" }
+        else { cancelAutomatic() }
         pinAnchor = pin
         zoomPlan = PortraitZoom()
         stopSpeaking()
@@ -308,6 +351,8 @@ final class CameraManager: NSObject, ObservableObject {
         spokenGuidance = d.bool(forKey: "doka_voice")
         showGrid = d.object(forKey: "doka_grid") as? Bool ?? true
         enableHaptics = d.object(forKey: "doka_haptics") as? Bool ?? true
+        bestOfThree = d.bool(forKey: "doka_best_three")
+        showPoseAdvice = d.object(forKey: "doka_pose_coach") as? Bool ?? true
         lockHaptic.prepare()
         shutterHaptic.prepare()
         for name in [AVCaptureSession.wasInterruptedNotification,
@@ -366,6 +411,7 @@ final class CameraManager: NSObject, ObservableObject {
         invalidatePreview()
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else { return }
+            self.pendingCapture?.stopAfterCurrent = true
             self.session.stopRunning()
         }
     }
@@ -377,6 +423,9 @@ final class CameraManager: NSObject, ObservableObject {
         #endif
         isReady = false
         availableZoomSteps = []
+        telephotoZoom = nil
+        darkFrames = 0
+        lowLight = false
         availableFlashModes = []
         flashMode = .off
         updatePreview()
@@ -389,9 +438,8 @@ final class CameraManager: NSObject, ObservableObject {
         let reset = (notification.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
         if name == AVCaptureSession.runtimeErrorNotification {
             sessionQueue.async { [weak self] in
-                guard let self, self.pendingCapture != nil else { return }
-                self.pendingCapture = nil
-                self.failProcessing("拍照被中断，请重试")
+                guard let self, let batch = self.pendingCapture else { return }
+                self.finishBatch(batch, message: "拍照被中断，请重试")
             }
         }
         DispatchQueue.main.async { [weak self] in
@@ -425,6 +473,9 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
             let isFront = device.position == .front
+            let tele = PortraitLens.telephoto(wide: Double(self.wideReferenceZoom),
+                factors: device.virtualDeviceSwitchOverVideoZoomFactors.map { $0.doubleValue },
+                hasTelephoto: device.constituentDevices.contains { $0.deviceType == .builtInTelephotoCamera })
             let steps = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0].filter { step in
                 let factor = CGFloat(step) * self.wideReferenceZoom
                 return factor >= device.minAvailableVideoZoomFactor && factor <= device.maxAvailableVideoZoomFactor
@@ -445,6 +496,7 @@ final class CameraManager: NSObject, ObservableObject {
                     return
                 }
                 self.availableZoomSteps = steps
+                self.telephotoZoom = tele
                 self.availableFlashModes = flashes
                 self.frontCamera = isFront
                 self.zoomDisplayFactor = actual
@@ -571,7 +623,7 @@ final class CameraManager: NSObject, ObservableObject {
             showToast("手动变焦 · 点倍率旁的「手动」恢复自动")
         }
         zoomSettlesAt = ProcessInfo.processInfo.systemUptime + 0.85
-        resetComposition(pin: projected, delay: 0.85)
+        resetComposition(pin: projected, delay: 0.85, keepArmed: automatic && armed)
         let token = generation
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice else { return }
@@ -605,6 +657,9 @@ final class CameraManager: NSObject, ObservableObject {
 
     func focus(at normalizedPoint: CGPoint) {
         guard isReady, !isProcessing else { return }
+        manualFocusUntil = ProcessInfo.processInfo.systemUptime + 0.7
+        trigger.restart()
+        countdown = nil
         frameLock.lock()
         let fullAspect = sourceAspect
         frameLock.unlock()
@@ -636,17 +691,78 @@ final class CameraManager: NSObject, ObservableObject {
         showToast("已切换 AI 摄影师 \(photographer.name)（\(photographer.role)）")
     }
 
-    func capturePhoto() {
+    func toggleAutomatic() {
+        if armed { cancelAutomatic(); return }
+        guard canArm else {
+            showToast(flashMode == .off ? "请先开启 Romy 和 AR 构图" : "自动快门需要先关闭闪光灯")
+            return
+        }
+        let token = UUID()
+        triggerID = token
+        armStarted = ProcessInfo.processInfo.systemUptime
+        trigger.arm(at: armStarted)
+        armed = true
+        automaticCue = "仅拍一次 · 等待单人对齐"
+        stopSpeaking()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, self.armed, self.triggerID == token else { return }
+            self.cancelAutomatic()
+            self.showToast("等待超时，自动快门已关闭")
+        }
+    }
+
+    func cancelAutomatic() {
+        guard armed else { return }
+        triggerID = UUID()
+        trigger = PortraitTrigger()
+        armed = false
+        armStarted = .infinity
+        countdown = nil
+        automaticCue = ""
+    }
+
+    private func automaticStep(_ state: CompositionState, at now: Double, frameTime: Double, focusing: Bool) {
+        guard armed else { return }
+        guard canArm, UIApplication.shared.applicationState == .active else { cancelAutomatic(); return }
+        guard frameTime >= armStarted else { return }
+        let fresh = now - frameTime < 0.47 && now >= frameTime
+        switch trigger.update(state, at: now, fresh: fresh, focusing: focusing || now < manualFocusUntil) {
+        case .waiting(let cue):
+            countdown = nil
+            automaticCue = cue
+        case .countdown(let number):
+            countdown = number
+            automaticCue = "保持不动 · \(number)"
+        case .fire:
+            capturePhoto(automatic: true)
+        case .expired, .off:
+            cancelAutomatic()
+            showToast("人物或取景变化，已取消自动快门")
+        }
+    }
+
+    func capturePhoto(automatic: Bool = false) {
         guard isReady, !isProcessing, !isSaving else { return }
+        if automatic && (!armed || !canArm) { return }
+        cancelAutomatic()
         stopSpeaking()
         toastMessage = nil
         isProcessing = true
         let hasSubject = composition.hasSubject
-        let recipe = Recipe(date: Date(), filterId: selectedFilterId, photographerId: selectedPhotographerId,
+        var recipe = Recipe(date: Date(), filterId: selectedFilterId, photographerId: selectedPhotographerId,
                             ratio: aspectRatio, exposureEV: exposureEV, autoRetouch: autoRetouch,
                             sceneLabel: hasSubject ? composition.scene.rawValue : "未检测到主体",
                             score: hasSubject ? composition.score : 0, finish: effectiveFinish)
         let flash = flashMode
+        recipe.subject = composition.pinnedFace ?? (composition.portraitFaceCount == 1
+            ? composition.detectedFaces.max(by: { $0.height < $1.height }) : nil)
+        let count = PortraitTake.count(enabled: bestOfThree, romy: selectedPhotographerId == "romy",
+                                       flashOff: flash == .off, constrained: Self.underPressure)
+        if count > 1 { burstProgress = "三连拍 · 1 / 3" }
+        else if bestOfThree && selectedPhotographerId == "romy" {
+            burstProgress = flash == .off ? "机身温度较高 · 单拍" : "闪光模式 · 单拍"
+        }
+        let snapshot = recipe
         if enableHaptics { shutterHaptic.impactOccurred() }
         withAnimation(.easeOut(duration: 0.14)) { shutterFlash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
@@ -654,15 +770,71 @@ final class CameraManager: NSObject, ObservableObject {
         }
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            guard self.session.isRunning, !self.session.isInterrupted,
+            guard self.session.isRunning, !self.session.isInterrupted, self.pendingCapture == nil,
                   self.photoOutput.connection(with: .video)?.isActive == true else {
                 self.failProcessing("相机未就绪，请重试")
                 return
             }
-            let settings = AVCapturePhotoSettings()
-            if self.photoOutput.supportedFlashModes.contains(flash) { settings.flashMode = flash }
-            self.pendingCapture = (settings.uniqueID, recipe, nil)
-            self.photoOutput.capturePhoto(with: settings, delegate: self)
+            if automatic && (self.activeDevice?.isAdjustingFocus != false ||
+                             self.activeDevice?.isRampingVideoZoom != false) {
+                self.failProcessing("镜头正在调整，已取消自动拍摄")
+                return
+            }
+            let pending = Pending(recipe: snapshot, count: count, flash: flash)
+            self.pendingCapture = pending
+            self.requestNext(pending)
+        }
+    }
+
+    private static var underPressure: Bool {
+        let heat = ProcessInfo.processInfo.thermalState
+        return heat == .serious || heat == .critical
+    }
+
+    // The session queue owns this transaction. Make one independent request
+    // per exposure and never submit a new one until the last delegate finishes.
+    private func requestNext(_ batch: Pending) {
+        guard batch === pendingCapture else { return }
+        guard !batch.stopAfterCurrent, session.isRunning, !session.isInterrupted,
+              photoOutput.connection(with: .video)?.isActive == true,
+              batch.payloads.isEmpty || !Self.underPressure else {
+            finishBatch(batch, message: "取景暂停，已停止拍摄")
+            return
+        }
+        let settings = AVCapturePhotoSettings()
+        if photoOutput.supportedFlashModes.contains(batch.flash) { settings.flashMode = batch.flash }
+        if batch.count > 1 { settings.photoQualityPrioritization = .speed }
+        let id = settings.uniqueID
+        batch.id = id
+        batch.data = nil
+        photoOutput.capturePhoto(with: settings, delegate: self)
+        sessionQueue.asyncAfter(deadline: .now() + 12) { [weak self, weak batch] in
+            guard let self, let batch, self.pendingCapture === batch, batch.id == id else { return }
+            self.finishBatch(batch, message: "等待拍摄超时，请重试")
+        }
+    }
+
+    private func finishBatch(_ batch: Pending, message: String) {
+        guard batch === pendingCapture else { return }
+        pendingCapture = nil
+        let photos = batch.payloads
+        guard let data = photos.first, let ratio = batch.recipe.ratio else { failProcessing(message); return }
+        if photos.count == 1 {
+            processPhoto(batch.recipe) { $0.capturedSource(data, ratio: ratio) }
+        } else {
+            DispatchQueue.main.async { self.burstProgress = "AI 正在比较 \(photos.count) 张" }
+            compareAndProcess(photos, recipe: batch.recipe, ratio: ratio)
+        }
+    }
+
+    private func compareAndProcess(_ photos: [Data], recipe: Recipe, ratio: AspectRatioMode) {
+        imageQueue.async { [weak self] in
+            guard let self else { return }
+            let burst = self.pipeline.compareBurst(photos, ratio: ratio, anchor: recipe.subject)
+            guard let burst else { self.failProcessing("没有可用照片，请重试"); return }
+            self.processPhoto(recipe, burst: burst) { pipeline in
+                pipeline.capturedSource(burst.frames[burst.selected].encoded, ratio: ratio)
+            }
         }
     }
 
@@ -678,7 +850,8 @@ final class CameraManager: NSObject, ObservableObject {
         processPhoto(recipe) { pipeline in pipeline.uprightOriginal(uiImage) }
     }
 
-    private func processPhoto(_ recipe: Recipe, original: @escaping (FilmPipeline) -> UIImage?) {
+    private func processPhoto(_ recipe: Recipe, burst: PortraitBurst? = nil,
+                              original: @escaping (FilmPipeline) -> UIImage?) {
         imageQueue.async { [weak self] in
             guard let self else { return }
             autoreleasepool {
@@ -696,10 +869,12 @@ final class CameraManager: NSObject, ObservableObject {
                     id: UUID().uuidString, createdAt: recipe.date, originalImage: source, finalImage: final,
                     filterId: recipe.filterId, photographerId: recipe.photographerId,
                     sceneLabel: recipe.sceneLabel, score: recipe.score, isImported: recipe.ratio == nil,
-                    exposureEV: recipe.exposureEV, autoRetouch: recipe.autoRetouch, finish: recipe.finish
+                    exposureEV: recipe.exposureEV, autoRetouch: recipe.autoRetouch,
+                    finish: recipe.finish, burst: burst
                 )
                 DispatchQueue.main.async {
                     self.isProcessing = false
+                    self.burstProgress = ""
                     self.album.insert(item, at: 0)
                     self.trimAlbum(keeping: item.id)
                     if !item.isImported { self.saveToPhotosLibrary(item.finalImage) }
@@ -779,6 +954,7 @@ final class CameraManager: NSObject, ObservableObject {
     private func failProcessing(_ message: String) {
         DispatchQueue.main.async {
             self.isProcessing = false
+            self.burstProgress = ""
             self.showToast(message)
         }
     }
@@ -849,32 +1025,69 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         frameLock.unlock()
         guard current, options.showAR else { return }
 
+        let frameTime = ProcessInfo.processInfo.systemUptime
         analyzer.analyzeIfReady(ciImage: cropped, photographerId: options.photographerId,
                                 framing: options.framing, frontCamera: options.frontCamera) { [weak self] observation in
             guard let self, self.isReady, self.showAR, self.generation == options.generation,
                   self.portraitFraming == options.framing,
                   self.selectedPhotographerId == options.photographerId, self.aspectRatio == options.ratio else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now >= self.zoomSettlesAt else { return }
-            if let box = observation.pinnedFace, self.pinAnchor != nil { self.pinAnchor = box }
-            if options.photographerId == "romy", self.autoPortraitZoom,
-               !self.isProcessing, !self.isSaving,
-               let step = self.zoomPlan.next(observation, framing: options.framing,
-                                             current: self.zoomDisplayFactor,
-                                             steps: self.availableZoomSteps, at: now) {
-                self.applyZoom(step, automatic: true)
+            if options.photographerId != "romy" {
+                self.display(observation, now: ProcessInfo.processInfo.systemUptime)
                 return
             }
-            let state = options.photographerId == "romy"
-                ? self.stability.update(observation, at: now) : observation
-            if options.photographerId == "romy" { self.guideByVoice(state, at: now) }
-            if state.locked && !self.wasLocked && self.enableHaptics && now - self.lastHaptic > 1 {
-                self.lockHaptic.impactOccurred()
-                self.lastHaptic = now
+            let ticket = self.compositionID
+            self.sessionQueue.async { [weak self] in
+                guard let self, let device = self.activeDevice else { return }
+                let busy = device.isAdjustingFocus || device.isAdjustingExposure || device.isRampingVideoZoom
+                let dim = device.iso >= 560 || device.exposureDuration.seconds > 0.040
+                DispatchQueue.main.async {
+                    guard ticket == self.compositionID, self.isReady, self.showAR,
+                          self.generation == options.generation else { return }
+                    self.directPortrait(observation, frameTime: frameTime, focusing: busy, dim: dim)
+                }
             }
-            self.wasLocked = state.locked
-            self.composition = state
         }
+    }
+
+    private func display(_ state: CompositionState, now: Double) {
+        if state.locked && !wasLocked && enableHaptics && now - lastHaptic > 1 {
+            lockHaptic.impactOccurred()
+            lastHaptic = now
+        }
+        wasLocked = state.locked
+        composition = state
+    }
+
+    private func directPortrait(_ observation: CompositionState, frameTime: Double,
+                                focusing: Bool, dim: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard frameTime >= zoomSettlesAt, !isProcessing else { return }
+        if let box = observation.pinnedFace, pinAnchor != nil { pinAnchor = box }
+        let dark = dim || (observation.portraitLight ?? 1) < 0.22
+        darkFrames = min(5, max(0, darkFrames + (dark ? 1 : -1)))
+        if darkFrames >= 3 { lowLight = true }
+        if darkFrames == 0 { lowLight = false }
+        var measured = observation
+        let optics = PortraitLens(tele: telephotoZoom, front: frontCamera, dim: lowLight)
+        if lowLight || frontCamera {
+            measured.recommendedZoom = 1
+            if lowLight && measured.hasSubject && !measured.subjectClutter {
+                measured.poseAdvice = "光线偏暗，优先用 1× 并靠近光源"
+            }
+        } else if let tele = telephotoZoom, tele <= 2.5, measured.recommendedZoom > 1 {
+            measured.recommendedZoom = tele
+        }
+        if autoPortraitZoom, !isSaving, now - frameTime <= 0.6, now >= manualFocusUntil,
+           let step = zoomPlan.next(measured, framing: portraitFraming,
+                                    current: zoomDisplayFactor, steps: availableZoomSteps,
+                                    at: now, lens: optics) {
+            applyZoom(step, automatic: true)
+            return
+        }
+        let state = stability.update(measured, at: now)
+        if !armed { guideByVoice(state, at: now) }
+        display(state, now: now)
+        automaticStep(state, at: now, frameTime: frameTime, focusing: focusing)
     }
 }
 
@@ -895,15 +1108,17 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let id = resolvedSettings.uniqueID
         sessionQueue.async { [weak self] in
             guard let self, let shot = self.pendingCapture, shot.id == id else { return }
-            self.pendingCapture = nil
-            guard error == nil, let data = shot.data, let ratio = shot.recipe.ratio else {
-                self.failProcessing("拍照失败，请重试")
+            guard error == nil, let data = shot.data else {
+                self.finishBatch(shot, message: "拍照失败，请重试")
                 return
             }
-            self.processPhoto(shot.recipe) { pipeline in
-                // The photo connection already encoded orientation and front-camera mirroring.
-                guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-                return pipeline.renderUIImage(pipeline.cropToAspect(source, ratio: ratio))
+            shot.payloads.append(data)
+            if shot.payloads.count < shot.count {
+                let n = shot.payloads.count + 1
+                DispatchQueue.main.async { self.burstProgress = "三连拍 · \(n) / 3" }
+                self.requestNext(shot)
+            } else {
+                self.finishBatch(shot, message: "照片无法读取，请重试")
             }
         }
     }
