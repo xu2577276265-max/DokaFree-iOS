@@ -51,11 +51,16 @@ for n in range(1, 4):
         assert device["modelName"] == "iPhone 12 Pro Max" and device["platform"] == "iOS Simulator"
         outcome_log = (data / (prefix + ".log")).read_text(encoding="utf8", errors="replace")
         assert outcome_log.count(f"UPGRADE_PREFS {version} build {build} six nondefault settings") == 1
+        assert outcome_log.count(f"UPGRADE_SNAPSHOT {version} disk 6 defaults 6") == 1
         check = (data / (prefix + ".txt")).read_text()
+        assert check.count(f"UPGRADE_DISK {version} six stored preferences confirmed") == 1
         record = json.loads(check.strip().splitlines()[-1].split(" ", 1)[1])
         assert record["version"] == version and record["build"] == build
         assert re.fullmatch("[a-f0-9]{64}", record["executable"])
         if phase == "legacy":
+            [initial] = re.findall(r"^UPGRADE_INITIAL_DISK ([0-6])", outcome_log, re.M)
+            [stable] = re.findall(r"^UPGRADE_COMMIT_SECONDS (\S+) stable 4", outcome_log, re.M)
+            current.update(firstDiskCount=int(initial),stableAfterSeconds=float(stable))
             old = record
             first_device = device
             current.update(start=outcome["startTime"], model=device["modelName"], os=device["osVersion"])

@@ -44,6 +44,16 @@ def check(device, step, built, path):
     assert data in installed.parents and data in docs.parents and docs.is_dir()
     current = inspect(installed)
     assert current == inspect(Path(built))
+    if os.environ.get("DOKA_VERIFY_SAVED_PREFERENCES") == "1":
+        prefs = (docs.parent / "Library/Preferences" / (app_id + ".plist")).resolve()
+        assert docs.parent in prefs.parents and prefs.is_file()
+        stored = plistlib.loads(prefs.read_bytes())
+        expected = {"doka_portrait_framing": "全身", "doka_auto_zoom": False,
+                    "doka_voice": True, "doka_haptics": False, "doka_grid": False,
+                    "doka_auto_retouch": False}
+        wrong = [k for k, v in expected.items() if k not in stored or stored[k] != v]
+        assert not wrong, (step, current["version"], wrong)
+        print("UPGRADE_DISK", current["version"], "six stored preferences confirmed")
     # A test marker models a persistent file. The real in-memory editor is
     # deliberately transient and is never used as proof of data migration.
     marker = docs / "doka-update-check.txt"

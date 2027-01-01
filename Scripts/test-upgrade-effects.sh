@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]] || exit 2
 [[ "$DOKA_VERIFY_UPDATE" == 1 && "$DOKA_SIMULATOR_MODEL" == 'iPhone 12 Pro Max' ]] || exit 2
 [[ "$DOKA_IOS_MAJOR" == 26 || "$DOKA_IOS_MAJOR" == 27 ]] || exit 2
+export DOKA_VERIFY_SAVED_PREFERENCES=1
 old=079b93fae2da0036714f6a4358ae46aab053e4e8
 new=d36f7097f25b98f11a1f59e72d4cc22c7f868ba6
 out="$PWD/build/update"
