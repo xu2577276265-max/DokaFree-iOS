@@ -88,10 +88,7 @@ struct ContentView: View {
                 viewfinderSection
                 controlDock
             }
-            if let toast = camera.toastMessage {
-                CameraToast(message: toast)
-                    .padding(.top, 52)
-            }
+            CameraFeedback(camera: camera).padding(.top, 52)
         }
         .preferredColorScheme(.dark)
         .tint(accent)
@@ -761,6 +758,51 @@ struct ContentView: View {
                 .background(active ? accent.opacity(0.16) : Color.white.opacity(0.1))
                 .overlay(Capsule().stroke(active ? accent.opacity(0.55) : Color.white.opacity(0.1), lineWidth: 1))
                 .clipShape(Capsule())
+        }
+    }
+}
+
+struct CameraFeedback: View {
+    @ObservedObject var camera: CameraManager
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let issue = camera.saveIssue {
+            HStack(spacing: 4) {
+                Text(issue.message)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                if issue == .permission, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Text("设置").font(.footnote.bold())
+                            .foregroundStyle(Color(hex: 0x34D399))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("save.settings")
+                }
+                Button {
+                    camera.dismissSaveIssue()
+                } label: {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("关闭未保存提示")
+                .accessibilityIdentifier("save.dismiss")
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 14)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.92), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.orange.opacity(0.5)))
+            .padding(.horizontal, 12)
+        } else if let toast = camera.toastMessage {
+            CameraToast(message: toast)
         }
     }
 }

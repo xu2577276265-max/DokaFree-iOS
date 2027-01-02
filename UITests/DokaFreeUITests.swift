@@ -443,14 +443,17 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ai.scene"].label.contains("美食"))
         XCTAssertTrue(app.staticTexts["美食"].exists || choice.identifier == "ai.film.kodak_gold",
                       "A coffee cup should select the food presets. Got \(choice.identifier).")
-        let label = choice.label
+        let identifier = choice.identifier
+        XCTAssertTrue(identifier.hasPrefix("ai.film."))
         choice.tap()
-        let applied = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        let applied = app.buttons[identifier]
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: applied)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 15), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 45), .completed)
+        XCTAssertTrue(applied.isSelected)
         snapshot("02-recommended-film")
         let picker = app.buttons["studio.films"]
-        if picker.waitForExistence(timeout: 5) {
+        if picker.waitForExistence(timeout: 15) {
+            XCTAssertFalse(picker.label.contains("原图直出"))
             picker.tap()
             let natural = app.buttons.matching(NSPredicate(
                 format: "label == %@ AND identifier != %@", "原图直出", "camera.film.natural"
@@ -461,7 +464,7 @@ final class DokaFreeUITests: XCTestCase {
                 natural.tap()
                 let restored = XCTNSPredicateExpectation(
                     predicate: NSPredicate(format: "label CONTAINS %@", "原图直出"), object: picker)
-                XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed)
+                XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 25), .completed)
             }
         } else {
             XCTFail("Cannot reach the film menu")

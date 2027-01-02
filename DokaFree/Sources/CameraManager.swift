@@ -146,6 +146,17 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var composition: CompositionState = .initial
     @Published var shutterFlash = false
     @Published var toastMessage: String?
+    enum SaveIssue: Equatable {
+        case permission, write
+
+        var message: String {
+            switch self {
+            case .permission: return "未保存，请在系统设置中允许添加照片"
+            case .write: return "保存失败，请检查相册权限和可用空间后重试"
+            }
+        }
+    }
+    @Published private(set) var saveIssue: SaveIssue?
     @Published var album: [CapturedPhoto] = []
 
     let pipeline = FilmPipeline()
@@ -1037,35 +1048,47 @@ final class CameraManager: NSObject, ObservableObject {
 
     func saveToPhotosLibrary(_ image: UIImage) {
         guard !isSaving, !isProcessing else { return }
+        dismissSaveIssue()
         toastMessage = nil
         isSaving = true
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard let self else { return }
             guard status == .authorized || status == .limited else {
-                self.finishSaving("未保存，请在系统设置中允许添加照片")
+                self.finishSaving(.permission)
                 return
             }
             PHPhotoLibrary.shared().performChanges({
                 PHAssetChangeRequest.creationRequestForAsset(from: image)
             }) { success, _ in
-                self.finishSaving(success ? "已保存到系统相册" : "保存失败，请检查相册权限和可用空间后重试")
+                self.finishSaving(success ? nil : .write)
             }
         }
     }
 
-    private func finishSaving(_ message: String) {
+    func dismissSaveIssue() {
+        if saveIssue != nil { saveIssue = nil }
+    }
+
+    private func finishSaving(_ issue: SaveIssue?) {
         DispatchQueue.main.async {
             self.isSaving = false
-            self.showToast(message)
+            // Keep unsaved work visible until acknowledged or another save
+            // starts. A focus, framing or style toast cannot erase the error.
+            self.saveIssue = issue
+            if let issue {
+                UIAccessibility.post(notification: .announcement, argument: issue.message)
+            } else {
+                self.showToast("已保存到系统相册", duration: 6)
+            }
         }
     }
 
-    func showToast(_ message: String) {
+    func showToast(_ message: String, duration: TimeInterval = 2.6) {
         DispatchQueue.main.async {
             let id = UUID()
             self.toastID = id
             self.toastMessage = message
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
                 if self.toastID == id { self.toastMessage = nil }
             }
         }

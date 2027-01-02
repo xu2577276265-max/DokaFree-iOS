@@ -138,7 +138,9 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(item.originalImage.size, original.size)
         XCTAssertFalse(camera.isSaving)
         camera.regradePhoto(id: item.id, newFilterId: "ilford_hp5")
-        await fulfillment(of: [graded], timeout: 12)
+        // The first Core Image render on a shared simulator can include
+        // shader compilation. Still require the exact three notifications.
+        await fulfillment(of: [graded], timeout: 60)
         XCTAssertTrue(camera.album.first?.originalImage === item.originalImage)
         camera.regradePhoto(id: item.id, newFilterId: "natural")
         await fulfillment(of: [restored], timeout: 12)
@@ -161,7 +163,7 @@ final class CameraPipelineTests: XCTestCase {
             XCTAssertEqual(result.score, 0)
             finished.fulfill()
         }
-        await fulfillment(of: [finished], timeout: 12)
+        await fulfillment(of: [finished], timeout: 60)
     }
 
     func testRealVisionOnReadableCard() async throws {

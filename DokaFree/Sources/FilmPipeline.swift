@@ -19,7 +19,7 @@ enum PortraitLight {
                             manualEV: Double) -> Double {
         guard saturation.isFinite, warmth.isFinite, (0...1).contains(light), manualEV.isFinite else { return 0 }
         let risk = max(0, saturation - 0.22) * 0.57 + abs(warmth) * 0.40 + max(0, light - 0.64) * 0.52
-        return min(0.56, 0.22 + risk) * max(0, 1 - abs(manualEV) / 0.6)
+        return min(0.56, 0.30 + risk) * max(0, 1 - abs(manualEV) / 0.6)
     }
 
     static func correctionEV(face: Double, scene: Double, manualEV: Double) -> Double {
@@ -217,7 +217,7 @@ final class FilmPipeline {
             // Borrow a fraction of the original chroma, retaining the
             // graded luminance, local texture and grain. No skin-tone target.
             let color = image.applyingFilter("CIColorBlendMode", parameters: [kCIInputBackgroundImageKey: film])
-            let blend = CIFilter.blendWithMask()
+            let blend = CIFilter.blendWithAlphaMask()
             blend.inputImage = color
             blend.backgroundImage = film
             blend.maskImage = colorMask
@@ -292,13 +292,18 @@ final class FilmPipeline {
             let spread = max(color.r, color.g, color.b) - min(color.r, color.g, color.b)
             let amount = CGFloat(PortraitLight.colorWeight(saturation: spread, warmth: color.r-color.b,
                                                           light: face, manualEV: manualEV))
+            // Encode the weight in alpha. A gray sRGB colour would be
+            // linearised in the working space, attenuating cheek protection.
+            // Stretch the falloff to the detected face, including the chin.
             let local = CIFilter.radialGradient()
-            local.center = CGPoint(x: frame.midX, y: frame.midY)
-            local.radius0 = Float(min(frame.width, frame.height) * 0.25)
-            local.radius1 = Float(min(frame.width, frame.height) * 0.62)
-            local.color0 = CIColor(red: amount, green: amount, blue: amount)
-            local.color1 = .black
-            if let patch = local.outputImage?.cropped(to: image.extent) {
+            local.center = .zero
+            local.radius0 = Float(frame.width * 0.32)
+            local.radius1 = Float(frame.width * 0.61)
+            local.color0 = CIColor(red: 1, green: 1, blue: 1, alpha: amount)
+            local.color1 = CIColor(red: 1, green: 1, blue: 1, alpha: 0)
+            let oval = CGAffineTransform(translationX: frame.midX, y: frame.midY)
+                .scaledBy(x: 1, y: frame.height / frame.width)
+            if let patch = local.outputImage?.transformed(by: oval).cropped(to: image.extent) {
                 colorMask = colorMask.map { existing in
                     patch.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: existing])
                 } ?? patch

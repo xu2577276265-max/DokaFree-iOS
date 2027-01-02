@@ -4,6 +4,7 @@ Only compact measurement summaries go in the log. Original screenshots stay in
 Actions storage. Never run any program or source from the downloaded archives.
 """
 import hashlib
+from datetime import datetime
 import io
 import json
 import os
@@ -88,6 +89,21 @@ def wait_for_updates(inputs, token):
             time.sleep(45)
 
 
+def current_uploads(meta, listing, job):
+    """A rerun shares its run ID and artifact names with earlier failed attempts."""
+    assert job["run_id"] == meta["id"] and job["head_sha"] == meta["head_sha"]
+    # The attempt-specific jobs endpoint doesn't always echo the attempt number.
+    assert job.get("run_attempt", meta["run_attempt"]) == meta["run_attempt"]
+    assert job["status"] == "completed" and job["conclusion"] == "success"
+    start = datetime.fromisoformat(job["started_at"])
+    finish = datetime.fromisoformat(job["completed_at"])
+    assert start <= finish and start.tzinfo and finish.tzinfo
+    artifacts = [a for a in listing["artifacts"]
+                 if start <= datetime.fromisoformat(a["created_at"]) <= finish]
+    return {"total_count": len(artifacts), "artifacts": artifacts,
+            "job": job["id"], "attempt": meta["run_attempt"]}
+
+
 def retrieve(run, keys, token):
     assert re.fullmatch("[1-9][0-9]+", run)
     meta = api("runs/" + run, token)
@@ -98,7 +114,12 @@ def retrieve(run, keys, token):
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
     folder = BUILD / ("run-" + run)
     folder.mkdir(parents=True, exist_ok=True)
-    listing = api("runs/" + run + "/artifacts", token)
+    listing = api("runs/" + run + "/artifacts?per_page=100", token)
+    assert listing["total_count"] == len(listing["artifacts"])
+    if meta["run_attempt"] > 1:
+        [job] = api("runs/%s/attempts/%d/jobs" % (run, meta["run_attempt"]), token)["jobs"]
+        listing = current_uploads(meta, listing, job)
+        print("Successful retry", run, listing["attempt"], listing["job"], flush=True)
     save(folder / "artifacts.json", listing)
     for key in keys:
         [item] = [a for a in listing["artifacts"] if a["name"] == ARTIFACTS[key] and not a["expired"]]

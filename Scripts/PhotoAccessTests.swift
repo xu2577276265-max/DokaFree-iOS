@@ -74,9 +74,21 @@ final class PhotoAccessTests: XCTestCase {
         XCTAssertTrue(button.isEnabled)
         button.tap()
         let confirmation = app.staticTexts.matching(identifier: message).firstMatch
-        let confirmed = confirmation.waitForExistence(timeout: 18)
+        let confirmed = confirmation.exists || confirmation.waitForExistence(timeout: 18)
+        if name == "20-portrait-denied", confirmed {
+            // The failed save must outlive the old 2.6-second confirmation.
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 3.2))
+            XCTAssertTrue(confirmation.exists)
+            XCTAssertTrue(app.buttons["save.settings"].isHittable)
+            XCTAssertTrue(app.buttons["save.dismiss"].isHittable)
+        }
         screenshot(name)
         XCTAssertTrue(confirmed, "Missing \(message). \(app.debugDescription)")
+        if name == "20-portrait-denied" {
+            app.buttons["save.dismiss"].tap()
+            XCTAssertTrue(waitUntil({ !confirmation.exists }, timeout: 10))
+            print("Denied notice persisted, offered Settings and closed on request")
+        }
         XCTAssertTrue(button.isEnabled)
         // The print must still be available for a second attempt after denial.
         XCTAssertTrue(app.buttons["ai.film.doka_portrait"].isSelected)

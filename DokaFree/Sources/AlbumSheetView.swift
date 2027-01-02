@@ -45,9 +45,7 @@ struct AlbumSheetView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let message = camera.toastMessage {
-                    CameraToast(message: message).padding(.top, 8)
-                }
+                CameraFeedback(camera: camera).padding(.top, 8)
             }
         }
         .preferredColorScheme(.dark)

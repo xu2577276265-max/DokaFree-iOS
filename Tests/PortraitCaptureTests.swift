@@ -155,6 +155,35 @@ final class PortraitCaptureTests: XCTestCase {
         XCTAssertTrue(plain.protectColor(film, monochrome: false) === film)
     }
 
+    func testFaceMaskUsesLinearCoverageAndTracksTallFaces() throws {
+        let pipeline = FilmPipeline()
+        let rect = CGRect(x: 64, y: 28, width: 320, height: 400)
+        let face = CGRect(x: 0.375, y: 0.30, width: 0.25, height: 0.40)
+        let neutral = CIImage(color: CIColor(red: 0.45, green: 0.45, blue: 0.45)).cropped(to: rect)
+        func alpha(_ mask: CIImage, _ dx: CGFloat, _ dy: CGFloat) -> Double {
+            var rgba = [UInt8](repeating: 0, count: 4)
+            pipeline.context.render(mask, toBitmap: &rgba, rowBytes: 4,
+                bounds: CGRect(x: rect.midX + dx, y: rect.midY + dy, width: 1, height: 1),
+                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return Double(rgba[3]) / 255
+        }
+        for manualEV in [0.0, 0.3, -0.3] {
+            let input = pipeline.portraitTreatment(neutral, sample: neutral,
+                                                    faces: [face, face], manualEV: manualEV)
+            let mask = try XCTUnwrap(input.colorMask)
+            let strength = PortraitLight.colorWeight(saturation: 0, warmth: 0, light: 0.45, manualEV: manualEV)
+            XCTAssertEqual(alpha(mask, 0, 0), strength, accuracy: 0.012)
+            XCTAssertEqual(alpha(mask, 0, 44), strength, accuracy: 0.012)
+            XCTAssertEqual(alpha(mask, 0, -44), strength, accuracy: 0.012)
+            XCTAssertGreaterThan(alpha(mask, 36, 0), 0)
+            XCTAssertLessThan(alpha(mask, 36, 0), strength)
+            XCTAssertEqual(alpha(mask, 54, 0), 0)
+            XCTAssertEqual(alpha(mask, 0, 110), 0)
+        }
+        XCTAssertNil(pipeline.portraitTreatment(neutral, sample: neutral,
+                                                 faces: [face], manualEV: 0.6).colorMask)
+    }
+
     @MainActor
     func testRomyLocalizedColorOnPublicPortrait() throws {
         let pipeline = FilmPipeline()
