@@ -23,6 +23,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         var placement: PortraitPlacement = .automatic
         var planner = PortraitPlanner()
         var readiness = PortraitReadiness()
+        var eyeTrack = PortraitEyeTrack()
         var pose = PoseHints()
         var poseAt = -Double.infinity
         var retryEyesAfter = -Double.infinity
@@ -202,6 +203,7 @@ final class VisionAnalyzer: @unchecked Sendable {
                     tracking.subject = nil
                     tracking.priorFace = nil
                     tracking.readiness = PortraitReadiness()
+                    tracking.eyeTrack = PortraitEyeTrack()
                     tracking.planner = PortraitPlanner()
                     var held = CompositionState.initial
                     held.scene = .portrait
@@ -219,6 +221,7 @@ final class VisionAnalyzer: @unchecked Sendable {
             } else {
                 tracking.planner = PortraitPlanner()
                 tracking.readiness = PortraitReadiness()
+                tracking.eyeTrack = PortraitEyeTrack()
                 tracking.poseAt = -.infinity
                 tracking.pose = PoseHints()
                 tracking.subject = nil
@@ -256,6 +259,11 @@ final class VisionAnalyzer: @unchecked Sendable {
             if checkPose || frame.framing == .full {
                 tracking.poseAt = now
                 tracking.pose = measurements.body?.poseHints ?? PoseHints()
+            }
+            if measurements.faces.count == 1, let current = measurements.faces.first {
+                measurements.faces[0] = tracking.eyeTrack.update(current)
+            } else {
+                tracking.eyeTrack = PortraitEyeTrack()
             }
             guard gate.withLock({ session === tracking }) else { return .initial }
             // For portraits use gravity instead of arbitrary lines in the background.
@@ -298,7 +306,11 @@ final class VisionAnalyzer: @unchecked Sendable {
             }
             result.detectedFaces = boxes
             result.pinnedFace = tracking.pin?.box
-            if result.hasSubject {
+            if result.portraitTracksEyes {
+                // The eye coordinates already used by the guide include
+                // smoothing. Render the very same point that drove the cue.
+                tracking.subject = nil
+            } else if result.hasSubject {
                 let point = result.subject
                 if let previous = tracking.subject, tracking.faceCount == result.portraitFaceCount,
                    hypot(point.x - previous.x, point.y - previous.y) < 0.07 {

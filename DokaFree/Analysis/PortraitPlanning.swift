@@ -1,5 +1,49 @@
 import Foundation
 
+/// Dampen landmark jitter relative to the current face rectangle. Camera
+/// motion must move the point immediately, even if the eye offset is stable.
+/// Keep neither images nor a previous shutter / eyelid decision.
+struct PortraitEyeTrack {
+    private var box: CGRect?
+    private var offset: NormalizedPoint?
+
+    mutating func update(_ sample: PortraitFace) -> PortraitFace {
+        let rect = sample.box
+        func missing() -> PortraitFace {
+            PortraitFace(box: rect, eyes: nil)
+        }
+        guard let eyes = sample.eyes, rect.width > 0, rect.height > 0 else {
+            self = Self()
+            return missing()
+        }
+        let x = (eyes.x - Double(rect.minX)) / Double(rect.width)
+        let y = (eyes.y - Double(rect.minY)) / Double(rect.height)
+        guard (0.22...0.78).contains(x), (0.14...0.64).contains(y) else {
+            self = Self()
+            return missing()
+        }
+        var adjusted = NormalizedPoint(x: x, y: y)
+        if let previous = box, let old = offset,
+           rect.intersects(previous), (0.80...1.25).contains(rect.height / previous.height),
+           (0.80...1.25).contains(rect.width / previous.width),
+           hypot(rect.midX - previous.midX, rect.midY - previous.midY) < rect.height * 0.38 {
+            // On a stationary face, an abrupt jump cannot establish that the
+            // person's eyes are open. Reacquire instead of smoothing a miss.
+            guard hypot(x - old.x, y - old.y) <= 0.16 else {
+                self = Self()
+                return missing()
+            }
+            adjusted = NormalizedPoint(x: old.x * 0.68 + x * 0.32, y: old.y * 0.68 + y * 0.32)
+        }
+        box = rect
+        offset = adjusted
+        let position = NormalizedPoint(x: Double(rect.minX) + adjusted.x * Double(rect.width),
+                                       y: Double(rect.minY) + adjusted.y * Double(rect.height))
+        return PortraitFace(box: rect, eyes: position, lids: sample.lids,
+                            facing: sample.facing, headTilt: sample.headTilt)
+    }
+}
+
 struct PortraitPlan: Equatable {
     var placement: PortraitPlacement
     var reason: String

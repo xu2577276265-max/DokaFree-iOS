@@ -74,6 +74,43 @@ final class PortraitDirectorTests: XCTestCase {
         XCTAssertTrue(pose.suggestion(framing: .full, elevation: 0).contains("双脚"))
     }
 
+    func testEyeTargetFollowsSubjectMotionButRejectsLandmarkJumps() throws {
+        var track = PortraitEyeTrack()
+        let a = NormalizedPoint(x: 0.50, y: 0.39)
+        let first = track.update(PortraitFace(box: face, eyes: a, lids: .open))
+        XCTAssertEqual(try XCTUnwrap(first.eyes).x, 0.50, accuracy: 1e-5)
+        let mobile = face.offsetBy(dx: 0.026, dy: -0.035)
+        let changed = track.update(PortraitFace(box: mobile, eyes: .init(x: 0.54, y: 0.355), lids: .closed))
+        let point = try XCTUnwrap(changed.eyes)
+        XCTAssertGreaterThan(point.x, 0.526)
+        XCTAssertLessThan(point.x, 0.533)
+        XCTAssertEqual(point.y, 0.355, accuracy: 1e-5)
+        XCTAssertEqual(changed.lids, .closed)
+        let jump = track.update(PortraitFace(box: mobile, eyes: .init(x: 0.574, y: 0.36), lids: .open))
+        XCTAssertNil(jump.eyes)
+        XCTAssertEqual(jump.lids, .unknown)
+        let next = track.update(PortraitFace(box: mobile, eyes: .init(x: 0.545, y: 0.36), lids: .open))
+        XCTAssertEqual(try XCTUnwrap(next.eyes).x, 0.545, accuracy: 1e-5)
+    }
+
+    func testMissingOrImplausibleEyesCannotReuseAnOpenReading() throws {
+        var track = PortraitEyeTrack()
+        let valid = PortraitFace(box: face, eyes: .init(x: 0.49, y: 0.39), lids: .open)
+        let invalid: [NormalizedPoint?] = [nil, .init(x: 0.41, y: 0.31),
+                                           .init(x: .nan, y: 0.38), .init(x: 0.54, y: 0.51)]
+        for point in invalid {
+            XCTAssertEqual(track.update(valid).lids, .open)
+            let rejected = track.update(PortraitFace(box: face, eyes: point, lids: .open))
+            XCTAssertEqual(rejected.lids, .unknown)
+            XCTAssertNil(rejected.eyes)
+        }
+        _ = track.update(valid)
+        let other = track.update(PortraitFace(box: face.offsetBy(dx: 0.35, dy: 0.03),
+                                             eyes: .init(x: 0.88, y: 0.42), lids: .unknown))
+        XCTAssertEqual(try XCTUnwrap(other.eyes).x, 0.88, accuracy: 1e-5)
+        XCTAssertEqual(other.lids, .unknown)
+    }
+
     func testRotationInvariantEyelidsAndAmbiguity() throws {
         func eye(_ height: Double, _ angle: Double) -> [CGPoint] {
             (0..<12).map { i -> CGPoint in

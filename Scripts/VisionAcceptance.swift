@@ -152,6 +152,7 @@ enum VisionAcceptance {
         var trigger = PortraitTrigger()
         var stability = PortraitStability()
         var readiness = PortraitReadiness()
+        var eyeTrack = PortraitEyeTrack()
         var planner = PortraitPlanner()
         var open = 0, fires = 0, countdown = Set<Int>()
         trigger.arm(at: 0)
@@ -172,13 +173,14 @@ enum VisionAcceptance {
                 do { try handler.perform([request]); return true }
                 catch { return false }
             }
-            guard let face = measured.faces.first, measured.faces.count == 1 else {
+            guard let current = measured.faces.first, measured.faces.count == 1 else {
                 throw CheckFailure(reason: "Expected one subject in native shutter test at frame \(i)")
             }
+            let face = eyeTrack.update(current)
             let field = PortraitReadings.measure(bitmap, face: face.box)
             let plan = planner.plan(face: face.box, hints: PoseHints(facing: face.facing),
                                     field: field, others: [], preference: .automatic)
-            var state = PortraitGuide.evaluate(faces: measured.faces, body: measured.body,
+            var state = PortraitGuide.evaluate(faces: [face], body: measured.body,
                                                 framing: .half, tiltDeg: 0, placement: plan.placement)
             state.detectedFaces = measured.faces.map(\.box)
             readiness.apply(&state, eyes: face.lids, reading: field, rotation: 0,
