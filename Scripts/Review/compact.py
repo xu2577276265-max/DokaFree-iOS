@@ -69,7 +69,7 @@ def bundle(report, folder, gallery, ipa):
     package = dest / "DokaFree-1.5.ipa"
     shutil.copyfile(ipa, package)
     assert sha(package) == match["ipaSHA256"]
-    budget = 1_805_000 - packed_size(folder)
+    budget = 1_819_000 - packed_size(folder)
     assert budget > 350_000
     receipts = {}
     files = {int(p.name[:2]): p for p in gallery.glob("[0-9][0-9]-*.png")}
@@ -81,33 +81,32 @@ def bundle(report, folder, gallery, ipa):
     # Allocate more bytes to multi-panel proofs and phone controls used in
     # the printed guide. Never let the first few screenshots crowd out a
     # later feature. Unused space rolls over to the next image.
-    weights = {30: 100, 21: 63, 5: 53, 16: 43, 6: 34, 40: 78, 36: 56, 37: 46, 38: 51, 39: 45, 41: 65}
+    weights = {30: 100, 21: 63, 5: 53, 16: 43, 6: 34, 40: 100, 36: 56, 37: 46, 38: 51, 39: 45, 41: 65}
     for n in (29, 31, 32, 33, 34, 35, 12, 18, 9):
         weights[n] = 36
-    remaining = sum(weights.get(n, 26) for n in required)
-    optional = [14, 15, 8, 13, 4, 7, 25, 27]
-    for n in required + optional:
-        if n not in files and n in optional:
-            continue
+    # Reserve space for every available supporting view too. Front/back
+    # orientation, the controls and the film menu need less space than a
+    # contact sheet, but must not disappear when the IPA is larger.
+    supporting = [n for n in (14, 15, 8, 13, 4, 7, 25, 27) if n in files]
+    weights.update({n: 18 for n in supporting})
+    ordered = required + supporting
+    assert len(ordered) == len(files) and set(ordered) == set(files)
+    remaining = sum(weights.get(n, 26) for n in ordered)
+    for n in ordered:
         path = files[n]
         assert sha(path) == report["screens"][path.name]
-        allowance = min(budget, 24_000)
-        if n in required:
-            weight = weights.get(n, 26)
-            allowance = min(int(budget * weight / remaining), weight * 1024)
-            remaining -= weight
-        if allowance < 14_000:
-            assert n not in required
-            continue
-        long_edge = 1230 if n in (21, 30, 40, 41) else 1040 if n in weights else 810
+        weight = weights.get(n, 26)
+        allowance = min(int(budget * weight / remaining), weight * 1024)
+        remaining -= weight
+        assert allowance >= 9_000, (path.name, allowance)
+        long_edge = 1230 if n in (21, 30, 40, 41) else 1040 if weight > 26 else 810
         for scale, q in [(1, 87), (1, 78), (0.92, 72), (0.83, 69), (0.76, 64),
                          (0.67, 60), (0.59, 56), (0.51, 53), (0.44, 49)]:
             data = jpeg(path, int(long_edge * scale), q)
             if len(data) + 512 <= allowance:
                 break
         else:
-            assert n not in required, path.name
-            continue
+            raise AssertionError(("Unable to fit verified preview", path.name, allowance))
         thumb = dest / (path.stem + ".jpg")
         thumb.write_bytes(data)
         with Image.open(thumb) as image:

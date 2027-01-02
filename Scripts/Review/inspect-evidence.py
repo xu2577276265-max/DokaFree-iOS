@@ -66,13 +66,27 @@ if "16-portrait-print.png" in records:
         sheet = rgb(root/"40-portrait-light.png")
         # The center and right prints share identical film parameters and
         # metering. Only the optional face chroma blend differs.
+        raw = sheet[90:594,24:528]
         base = sheet[90:594,540:1044]
         protected = sheet[90:594,1056:1560]
         face = np.s_[76:165,180:267]
         diff = measurements(base[face], protected[face])
         outside = measurements(base[290:], protected[290:])
+        # A visible change alone cannot establish that the protection moved
+        # colour *towards* the input. Compare channel separations after
+        # linearising sRGB. Equal additions to R/G/B cancel by construction.
+        def chroma(image):
+            value = image[face].astype(np.float64) / 255.0
+            linear = np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055)**2.4)
+            return linear[:, :, (0, 2)] - linear[:, :, 1:2]
+        original = chroma(raw)
+        def distance(image):
+            return round(float(np.abs(chroma(image) - original).mean()), 7)
+        diff["chromaBefore"] = distance(base)
+        diff["chromaAfter"] = distance(protected)
         print("Portrait chroma inside face and outside mask",diff,outside)
-        assert diff["mean_channel_difference"] > 0.03, diff
+        assert diff["mean_channel_difference"] > 0.12, diff
+        assert diff["chromaAfter"] < diff["chromaBefore"], diff
         assert outside["mean_channel_difference"] < 0.05, outside
         records["40-portrait-light.png"].update(face=diff, background=outside)
         best = rgb(root/"38-burst-choice.png")
