@@ -156,6 +156,10 @@ final class VisionAnalyzer: @unchecked Sendable {
             try handler.perform([request])
             return true
         } catch {
+            #if DEBUG && targetEnvironment(simulator)
+            let failure = error as NSError
+            print("Vision request failed", type(of: request), failure.domain, failure.code)
+            #endif
             return false
         }
     }
@@ -229,7 +233,8 @@ final class VisionAnalyzer: @unchecked Sendable {
             // When the detector can see the face but not its eyes, try a
             // larger sample of this same frame. Never borrow a previous blink
             // state or run an extra pass on every frame of a sustained miss.
-            if measurements.faces.count == 1, let face = measurements.faces.first,
+            if frame.framing != .full || measurements.body?.hasBothAnkles == true,
+               measurements.faces.count == 1, let face = measurements.faces.first,
                face.eyes == nil, face.box.height >= 0.10, now >= tracking.retryEyesAfter,
                gate.withLock({ session === tracking }) {
                 let ratio = min(1, 768 / max(extent.width, extent.height))
@@ -242,6 +247,9 @@ final class VisionAnalyzer: @unchecked Sendable {
                         self.perform($0, on: second, for: frame)
                     }
                     if let recovered { measurements.faces[0] = recovered }
+                    #if DEBUG && targetEnvironment(simulator)
+                    print("Vision recheck", frame.framing.rawValue, recovered != nil)
+                    #endif
                 }
                 tracking.retryEyesAfter = now + 0.45
             }

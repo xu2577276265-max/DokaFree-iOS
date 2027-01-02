@@ -35,6 +35,19 @@ enum PortraitVision {
         }
 
         var measured = visible.map { PortraitFace(box: $0.box, eyes: nil) }
+        // Keep the landmark pass next to the original rectangle detector.
+        // In particular, do not switch the same handler to a body model
+        // between detecting a face and supplying it as landmark input.
+        func readEyes() -> PortraitFace? {
+            guard let primary = visible.first, primary.box.height >= 0.075,
+                  !visible.dropFirst().contains(where: { $0.box.height >= primary.box.height * 0.40 })
+            else { return nil }
+            let landmarks = VNDetectFaceLandmarksRequest()
+            landmarks.inputFaceObservations = [primary.observation]
+            guard perform(landmarks), let face = landmarks.results?.first else { return nil }
+            return eyeSample(face, inside: primary.box, imageSize: imageSize)
+        }
+        if framing != .full, let eyes = readEyes() { measured[0] = eyes }
         var body: PortraitBody?
         if framing == .full || (includePose && visible.count == 1) {
             let pose = VNDetectHumanBodyPoseRequest()
@@ -57,21 +70,10 @@ enum PortraitVision {
                     if matching.count == 1 { body = matching[0] }
                 }
             }
-            if framing == .full && imageSize == .zero { return (measured, body) }
-        }
-
-        // Run at most one landmark request on a pre-detected face. When eyes
-        // are unavailable the guide can explicitly fall back to the face box.
-        // PortraitGuide frames the entire group when another face is at least
-        // 40% as tall as the nearest person. It uses no single eye in that case.
-        guard let primary = visible.first, primary.box.height >= 0.075,
-              !visible.dropFirst().contains(where: { $0.box.height >= primary.box.height * 0.40 })
-        else { return (measured, body) }
-        let landmarks = VNDetectFaceLandmarksRequest()
-        landmarks.inputFaceObservations = [primary.observation]
-        if perform(landmarks), let face = landmarks.results?.first,
-           let sample = eyeSample(face, inside: primary.box, imageSize: imageSize) {
-            measured[0] = sample
+            // Full length follows the body. Eyelids are relevant only once
+            // the feet are in frame and a shutter decision becomes possible.
+            if framing == .full, imageSize != .zero, body?.hasBothAnkles == true,
+               let eyes = readEyes() { measured[0] = eyes }
         }
         return (measured, body)
     }

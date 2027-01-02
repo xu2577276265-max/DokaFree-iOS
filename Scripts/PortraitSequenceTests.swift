@@ -44,6 +44,47 @@ final class PortraitSequenceTests: XCTestCase {
         return observation
     }
 
+    // Use the same encoded input as the UI test in the app process as well.
+    // Every mode starts a fresh tracker. Check the return independently from
+    // the accessibility layer and log all 12 observations, including misses.
+    func testFramingReturnOnSameInput() async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
+        let image = try XCTUnwrap(UIImage(contentsOfFile: url.path))
+        var data = try XCTUnwrap(image.jpegData(compressionQuality: 0.87))
+        for side: CGFloat in [720, 560, 440] where data.base64EncodedString().count > 100_000 {
+            let small = try XCTUnwrap(image.preparingThumbnail(of: CGSize(width: side, height: side)))
+            data = try XCTUnwrap(small.jpegData(compressionQuality: 0.8))
+        }
+        let camera = CameraManager()
+        camera.showPortraitSample(try XCTUnwrap(UIImage(data: data)), framing: .half)
+        var reads: [CompositionState] = []
+        for (index, framing) in [PortraitFraming.half, .closeUp, .full, .half].enumerated() {
+            if index > 0 { camera.portraitFraming = framing }
+            let deadline = ProcessInfo.processInfo.systemUptime + 40
+            while !camera.composition.hasSubject && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            let result = camera.composition
+            XCTAssertTrue(result.hasSubject)
+            XCTAssertEqual(result.portraitFaceCount, 1)
+            reads.append(result)
+        }
+        XCTAssertFalse(reads[2].portraitFeetVisible)
+        XCTAssertFalse(reads[2].locked)
+        XCTAssertTrue(reads[2].cue.contains("脚"))
+        XCTAssertEqual(reads[0].portraitTracksEyes, reads[3].portraitTracksEyes)
+        XCTAssertEqual(reads[0].cue, reads[3].cue)
+        XCTAssertLessThanOrEqual(abs(reads[0].score - reads[3].score), 2)
+        XCTAssertLessThan(hypot(reads[0].target.x - reads[3].target.x,
+                                reads[0].target.y - reads[3].target.y), 0.012)
+        print("Revisit half frame", reads[0].portraitTracksEyes, reads[3].portraitTracksEyes,
+              reads[0].score, reads[3].score, reads[3].cue)
+        #else
+        XCTFail("Requires the debug simulator input")
+        #endif
+    }
+
     func testReframeLockPrintAndLoseSubject() async throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "portrait", withExtension: "png"))
         let chart = try XCTUnwrap(UIImage(contentsOfFile: url.path))

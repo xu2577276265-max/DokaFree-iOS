@@ -249,6 +249,9 @@ final class CameraManager: NSObject, ObservableObject {
             guard let self, generation == self.sampleGeneration else { return }
             self.sampleObservations += 1
             let state = self.stability.update(observation, at: ProcessInfo.processInfo.systemUptime)
+            print("Framing sample", self.portraitFraming.rawValue, self.sampleObservations,
+                  "faces", state.portraitFaceCount, "tracks", state.portraitTracksEyes,
+                  "open", state.portraitEyesOpen, "score", state.score, state.cue)
             // Always publish the last measurement, including when no person
             // was found. Never use a prior mode's face or wait for a hit.
             if self.sampleObservations == 3 { self.composition = state }

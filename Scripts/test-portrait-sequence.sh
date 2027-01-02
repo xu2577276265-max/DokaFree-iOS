@@ -78,12 +78,12 @@ for round in 1 2 3; do
         test -s "$prefix/full-upright.jpg"
         test -s "$prefix/full-mirrored.jpg"
     fi
-    python3 - "$prefix.json" <<'PY'
+    python3 - "$prefix.json" "$mode" <<'PY'
 import json, sys
 result = json.load(open(sys.argv[1]))
 assert result["devicesAndConfigurations"][0]["device"]["modelName"] == "iPhone 12 Pro Max"
 assert result["result"] == "Passed"
-assert result["passedTests"] == result["totalTestCount"] == 1
+assert result["passedTests"] == result["totalTestCount"] == (2 if sys.argv[2] == "sequence" else 1)
 assert result["failedTests"] == result["skippedTests"] == result["expectedFailures"] == 0
 PY
 done

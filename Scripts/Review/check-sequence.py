@@ -29,13 +29,18 @@ for n in range(1,4):
     summary=json.loads((src/(stem+'.json')).read_bytes())
     device=summary['devicesAndConfigurations'][0]['device']
     assert device['platform']=='iOS Simulator' and device['modelName']=='iPhone 12 Pro Max'
-    assert summary['result']=='Passed' and summary['passedTests']==summary['totalTestCount']==1
+    assert summary['result']=='Passed' and summary['passedTests']==summary['totalTestCount']==2
     assert summary['failedTests']==summary['skippedTests']==summary['expectedFailures']==0
     assert end<=summary['startTime']<summary['finishTime']
     end=summary['finishTime']
     log=(src/(stem+'.log')).read_text(encoding='utf8',errors='replace')
     assert re.search(r'^\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*$',log,re.M)
     assert log.count(" testReframeLockPrintAndLoseSubject]' passed")==1
+    assert log.count(" testFramingReturnOnSameInput]' passed")==1
+    frames=re.findall(r'Framing sample (半身|特写|全身) ([123]) faces 1 tracks (true|false)',log)
+    assert [row[:2] for row in frames]==[(mode,str(i)) for mode in ('半身','特写','全身','半身') for i in range(1,4)]
+    assert frames[2][2]==frames[-1][2]
+    assert log.count('Revisit half frame ')==1
     assert log.count('Romy sequence passed: zoom, reframe, green, voice cue, print, release')==1
     faces=re.findall(r'Romy frame (\d+) ',log)
     [aligned] = re.findall(r'Romy confirmed position samples ([3-7])', log)
