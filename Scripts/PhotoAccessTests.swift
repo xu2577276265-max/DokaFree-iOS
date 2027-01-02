@@ -79,13 +79,23 @@ final class PhotoAccessTests: XCTestCase {
             // The failed save must outlive the old 2.6-second confirmation.
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 3.2))
             XCTAssertTrue(confirmation.exists)
-            XCTAssertTrue(app.buttons["save.settings"].isHittable)
-            XCTAssertTrue(app.buttons["save.dismiss"].isHittable)
+            let link = app.buttons.matching(identifier: "save.settings").firstMatch
+            let close = app.buttons.matching(identifier: "save.dismiss").firstMatch
+            let ready = waitUntil({
+                link.exists && close.exists && link.isHittable && close.isHittable
+            }, timeout: 8)
+            print("Save notice controls", confirmation.frame, link.frame, close.frame,
+                  "reachable", link.isHittable, close.isHittable)
+            if !ready {
+                screenshot("error-save-buttons")
+                print("Save notice hierarchy", app.debugDescription)
+            }
+            XCTAssertTrue(ready, "Both save actions must be available above the studio")
         }
         screenshot(name)
         XCTAssertTrue(confirmed, "Missing \(message). \(app.debugDescription)")
         if name == "20-portrait-denied" {
-            app.buttons["save.dismiss"].tap()
+            app.buttons.matching(identifier: "save.dismiss").firstMatch.tap()
             XCTAssertTrue(waitUntil({ !confirmation.exists }, timeout: 10))
             print("Denied notice persisted, offered Settings and closed on request")
         }
@@ -119,6 +129,11 @@ final class PhotoAccessTests: XCTestCase {
             // SwiftUI exposes either the complete settings row or its switch.
             // Tap the actual switch once, then observe the value. On a cold
             // runner the first accessibility query alone can take six seconds.
+            XCTAssertTrue(waitUntil({
+                guard option.exists, option.isEnabled, option.isHittable else { return false }
+                let f = option.frame
+                return f.width > 30 && f.height >= 28 && f == option.frame
+            }, timeout: 18))
             let bounds = option.frame
             let offset = max(0.50, 1 - 30 / max(1, bounds.width))
             option.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.50)).tap()
