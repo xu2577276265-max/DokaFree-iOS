@@ -27,7 +27,15 @@ with zipfile.ZipFile(project) as z:
            'CoreMotion','Photos','PhotosUI','CoreImage','ImageIO','UIKit'}
     assert deps<=apple, deps-apple
     assert not re.search(r'(?i)https?://|\b(?:URLSession|URLRequest|NWConnection|NSURLConnection|WKWebView|CKContainer|StoreKit|SecItemCopyMatching|CLLocationManager|PHAsset\.fetchAssets)\b',combined)
-    assert combined.count('URL(string:')==combined.count('URL(string: UIApplication.openSettingsURLString)')==1
+    # The camera-permission placeholder and the unsaved-photo notice can
+    # open this app's system settings. Neither accepts an external URL.
+    settings = 'URL(string: UIApplication.openSettingsURLString)'
+    assert combined.count('URL(') == combined.count(settings) + combined.count('openURL(')
+    assert combined.count(settings) == combined.count('openURL(url)') == combined.count('openURL(') == 2
+    assert 'camera.permissionDenied, let url = ' + settings in combined
+    assert 'issue == .permission, let url = ' + settings in combined
+    assert 'UIApplication.shared.open' not in combined
+    assert 'CIFilter.blendWithAlphaMask()' in combined
     assert 'PHPhotoLibrary.requestAuthorization(for: .addOnly)' in combined and '.readWrite' not in combined
     assert 'PhotosPicker(' in combined and 'loadTransferable(type: Data.self)' in combined
     assert 'VNClassifyImageRequest' in combined and 'VNCalculateImageAestheticsScoresRequest' in combined
