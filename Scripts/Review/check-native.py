@@ -36,6 +36,7 @@ for n in range(1,4):
     assert contents.count("Full body portrait.png faces 1 ankles false") == 2
     assert contents.count("Eye landmarks confirmed portrait.png") == 2
     assert contents.count("Moment check ") == 2
+    assert contents.count("Rechecked eyes on current portrait ") == 2
     [(open_count, triggered)] = re.findall(r"Shutter sequence measured (\d+) of 20 open, decisions (\d+)", contents)
     assert 9 <= int(open_count) <= 20 and int(triggered)==1 and contents.count("Native shutter ")==20
     shutter.append(dict(frames=20,openEyes=int(open_count),triggers=int(triggered)))

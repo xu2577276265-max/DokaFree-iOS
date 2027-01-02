@@ -17,6 +17,9 @@ extension FilmPipeline {
         func perform(_ request: VNRequest) -> Bool {
             #if targetEnvironment(simulator)
             configureSimulatorVision(request)
+            if request is VNDetectFaceLandmarksRequest {
+                do { try makeVisionHandler(frame).perform([request]); return true } catch { return false }
+            }
             #endif
             do { try handler.perform([request]); return true } catch { return false }
         }

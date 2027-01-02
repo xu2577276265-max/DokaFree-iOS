@@ -80,6 +80,7 @@ enum VisionAcceptance {
     static func checkPortrait(_ name: String, standing: Bool, preview: Bool = false) throws {
         let pixels = try image(name)
         let handler: VNImageRequestHandler
+        let retryHandler: VNImageRequestHandler
         if preview {
             let input = CIImage(cgImage: pixels)
             let size = input.extent
@@ -92,9 +93,11 @@ enum VisionAcceptance {
                 .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
                 .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             handler = VNImageRequestHandler(ciImage: small, options: [:])
+            retryHandler = VNImageRequestHandler(ciImage: small, options: [:])
             print("Portrait preview", name, small.extent)
         } else {
             handler = makeVisionHandler(pixels)
+            retryHandler = makeVisionHandler(pixels)
         }
         let faces = VNDetectFaceRectanglesRequest()
         try handler.perform([faces])
@@ -121,6 +124,16 @@ enum VisionAcceptance {
                                                includePose: true, perform: perform)
             try require(half.faces.first?.eyes != nil, "Eye landmarks missing from \(name)")
             if let face = half.faces.first {
+                let boxOnly = PortraitFace(box: face.box, eyes: nil)
+                let recovered = PortraitVision.checkedEyes {
+                    PortraitVision.recoverEyes(for: boxOnly, imageSize: size) { request in
+                        do { try retryHandler.perform([request]); return true }
+                        catch { return false }
+                    }
+                }
+                try require(recovered?.eyes != nil && recovered?.lids == .open,
+                            "Independent same-frame landmark recovery failed")
+                print("Rechecked eyes on current portrait", preview)
                 let quality = VNDetectFaceCaptureQualityRequest()
                 quality.inputFaceObservations = found
                 try handler.perform([quality])

@@ -47,6 +47,21 @@ final class PortraitCaptureTests: XCTestCase {
             XCTFail("Do not replace a valid eye measurement")
             return false
         })
+        let steady = PortraitFace(box: box, eyes: .init(x: Double(box.midX), y: Double(box.midY)), lids: .open)
+        let shifted = PortraitFace(box: box, eyes: .init(x: Double(box.midX + 0.1 * box.width),
+                                                         y: Double(box.midY)), lids: .open)
+        var blink = steady
+        blink.lids = .closed
+        XCTAssertTrue(PortraitVision.agrees(steady, steady))
+        for bad in [missing, shifted, blink] {
+            XCTAssertFalse(PortraitVision.agrees(steady, bad))
+            #if targetEnvironment(simulator)
+            var calls = 0
+            XCTAssertNil(PortraitVision.checkedEyes { calls += 1; return calls == 1 ? steady : bad })
+            XCTAssertEqual(calls, 2)
+            #endif
+        }
+        XCTAssertEqual(PortraitVision.checkedEyes { steady }, steady)
     }
 
     @MainActor

@@ -7,6 +7,27 @@ enum PortraitVision {
     private static let imageBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
     private typealias Joint = VNHumanBodyPoseObservation.JointName
 
+    /// A few simulated Vision backends vary the eye locations and even
+    /// the blink classification on identical pixels. Verify using a second
+    /// independent handler there. Camera devices only perform one pass.
+    static func checkedEyes(_ read: () -> PortraitFace?) -> PortraitFace? {
+        guard let first = read() else { return nil }
+        #if targetEnvironment(simulator)
+        guard let next = read(), agrees(first, next) else { return nil }
+        #endif
+        return first
+    }
+
+    static func agrees(_ first: PortraitFace, _ next: PortraitFace) -> Bool {
+        guard first.box == next.box, let a = first.eyes, let b = next.eyes else { return false }
+        // Allow rounding differences below 0.2% of the face size. No eye,
+        // blink or direction estimate survives a disagreement.
+        return abs(a.x - b.x) <= Double(first.box.width) * 0.002 &&
+            abs(a.y - b.y) <= Double(first.box.height) * 0.002 &&
+            first.lids == next.lids && abs(first.facing - next.facing) <= 0.01 &&
+            abs(first.headTilt - next.headTilt) <= 0.01
+    }
+
     static func viewfinderBox(_ face: VNFaceObservation) -> CGRect? {
         let rect = face.boundingBox
         guard face.confidence >= 0.45, rect.width > 0, rect.height > 0,
@@ -47,7 +68,7 @@ enum PortraitVision {
             guard perform(landmarks), let face = landmarks.results?.first else { return nil }
             return eyeSample(face, inside: primary.box, imageSize: imageSize)
         }
-        if framing != .full, let eyes = readEyes() { measured[0] = eyes }
+        if framing != .full, let eyes = checkedEyes(readEyes) { measured[0] = eyes }
         var body: PortraitBody?
         if framing == .full || (includePose && visible.count == 1) {
             let pose = VNDetectHumanBodyPoseRequest()
@@ -73,7 +94,7 @@ enum PortraitVision {
             // Full length follows the body. Eyelids are relevant only once
             // the feet are in frame and a shutter decision becomes possible.
             if framing == .full, imageSize != .zero, body?.hasBothAnkles == true,
-               let eyes = readEyes() { measured[0] = eyes }
+               let eyes = checkedEyes(readEyes) { measured[0] = eyes }
         }
         return (measured, body)
     }

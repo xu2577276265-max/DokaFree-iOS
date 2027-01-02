@@ -259,8 +259,19 @@ final class DokaFreeUITests: XCTestCase {
         let burst = app.buttons["camera.burst"]
         XCTAssertTrue(burst.waitForExistence(timeout: 8))
         let wasOn = burst.label.contains("已开启")
-        if !wasOn { burst.tap() }
-        XCTAssertTrue(burst.label.contains("已开启"))
+        // XCUITest can return from tap before SwiftUI publishes the new
+        // accessibility snapshot. Observe both transitions on every pass.
+        func switchBurst(to enabled: Bool) {
+            let label = enabled ? "三连拍择优，已开启" : "三连拍择优，已关闭"
+            XCTAssertTrue(burst.isHittable && burst.isEnabled)
+            burst.tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label),
+                                                    object: burst)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed, burst.label)
+            XCTAssertEqual(burst.label, label)
+        }
+        if wasOn { switchBurst(to: false) }
+        switchBurst(to: true)
         snapshot("36-portrait-coach")
         plans.tap()
         let title = app.staticTexts["plan.title"]
@@ -274,7 +285,7 @@ final class DokaFreeUITests: XCTestCase {
         XCTAssertTrue(mode.label.contains("人物靠右"))
         XCTAssertTrue(app.staticTexts["camera.guidance.result"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["camera.guidance.cue"].label.contains("右"))
-        if !wasOn { burst.tap() }
+        if !wasOn { switchBurst(to: false) }
         XCTAssertEqual(burst.label.contains("已开启"), wasOn)
         XCTAssertFalse(auto.isEnabled)
     }

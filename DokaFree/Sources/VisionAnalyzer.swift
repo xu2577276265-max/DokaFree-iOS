@@ -231,7 +231,13 @@ final class VisionAnalyzer: @unchecked Sendable {
             var measurements = PortraitVision.measure(
                 faces: subjects, framing: frame.framing, imageSize: small.extent.size, includePose: checkPose
             ) { request in
-                stats.hasDetail && self.perform(request, on: handler, for: frame)
+                guard stats.hasDetail else { return false }
+                #if targetEnvironment(simulator)
+                if request is VNDetectFaceLandmarksRequest {
+                    return self.perform(request, on: makeVisionHandler(bitmap), for: frame)
+                }
+                #endif
+                return self.perform(request, on: handler, for: frame)
             }
             // When the detector can see the face but not its eyes, try a
             // larger sample of this same frame. Never borrow a previous blink
@@ -245,9 +251,10 @@ final class VisionAnalyzer: @unchecked Sendable {
                     .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
                     .transformed(by: CGAffineTransform(scaleX: ratio, y: ratio))
                 if let bitmap = ciContext.createCGImage(detail, from: detail.extent.integral) {
-                    let second = makeVisionHandler(bitmap)
-                    let recovered = PortraitVision.recoverEyes(for: face, imageSize: detail.extent.size) {
-                        self.perform($0, on: second, for: frame)
+                    let recovered = PortraitVision.checkedEyes {
+                        PortraitVision.recoverEyes(for: face, imageSize: detail.extent.size) {
+                            self.perform($0, on: makeVisionHandler(bitmap), for: frame)
+                        }
                     }
                     if let recovered { measurements.faces[0] = recovered }
                     #if DEBUG && targetEnvironment(simulator)
