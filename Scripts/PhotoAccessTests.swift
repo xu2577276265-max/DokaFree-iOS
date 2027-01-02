@@ -72,9 +72,12 @@ final class PhotoAccessTests: XCTestCase {
         let app = try startPortrait()
         let button = app.buttons["studio.save"]
         XCTAssertTrue(button.isEnabled)
-        button.tap()
         let confirmation = app.staticTexts.matching(identifier: message).firstMatch
-        let confirmed = confirmation.exists || confirmation.waitForExistence(timeout: 18)
+        // Warm up the exact accessibility query before the transient success
+        // toast appears, and never accept an old confirmation.
+        XCTAssertFalse(confirmation.exists)
+        button.tap()
+        let confirmed = waitUntil({ confirmation.exists }, timeout: 25)
         if name == "20-portrait-denied", confirmed {
             // The failed save must outlive the old 2.6-second confirmation.
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 3.2))
@@ -140,8 +143,10 @@ final class PhotoAccessTests: XCTestCase {
                 return f.width > 30 && f.height >= 28 && f == option.frame
             }, timeout: 18))
             let bounds = option.frame
-            let offset = max(0.50, 1 - 30 / max(1, bounds.width))
-            option.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.50)).tap()
+            // The row includes a trailing inset. Press the centre of the
+            // switch, away from its outer edge. Send only one touch.
+            let offset = bounds.width < 100 ? 0.50 : 1 - 44 / bounds.width
+            option.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.50)).press(forDuration: 0.16)
             let deadline = ProcessInfo.processInfo.systemUptime + 35
             var after = app.switches.matching(identifier: id).firstMatch.value as? String
             while after != final && ProcessInfo.processInfo.systemUptime < deadline {

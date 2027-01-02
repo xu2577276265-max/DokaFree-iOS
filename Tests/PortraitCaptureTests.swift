@@ -137,7 +137,7 @@ final class PortraitCaptureTests: XCTestCase {
         XCTAssertEqual(rect, input.image.extent)
     }
 
-    func testChromaProtectionKeepsFilmOutsideFaceAndRespectsMonochrome() {
+    func testChromaProtectionKeepsFilmOutsideFaceAndRespectsMonochrome() throws {
         let pipeline = FilmPipeline()
         let rect = CGRect(x: 0, y: 0, width: 320, height: 320)
         let face = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4)
@@ -149,7 +149,23 @@ final class PortraitCaptureTests: XCTestCase {
         let before = pixel(film, x: 160, y: 160, using: pipeline)
         XCTAssertGreaterThan(center[0], before[0])
         XCTAssertLessThan(center[2], before[2])
-        XCTAssertEqual(pixel(graded, x: 16, y: 20, using: pipeline), before)
+        // Compare each background point with itself. A constant 0.5 can
+        // quantise to either 127 or 128 on an 8-bit destination. Require a
+        // genuinely zero mask and no change larger than one code value.
+        let mask = try XCTUnwrap(input.colorMask)
+        for point in [CGPoint(x: 16, y: 20), CGPoint(x: 300, y: 24),
+                      CGPoint(x: 24, y: 298), CGPoint(x: 300, y: 300)] {
+            var rgba = [UInt8](repeating: 0, count: 4)
+            pipeline.context.render(mask, toBitmap: &rgba, rowBytes: 4,
+                bounds: CGRect(origin: point, size: CGSize(width: 1, height: 1)),
+                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            XCTAssertEqual(rgba[3], 0)
+            let reference = pixel(film, x: point.x, y: point.y, using: pipeline)
+            let result = pixel(graded, x: point.x, y: point.y, using: pipeline)
+            for (a, b) in zip(reference, result) {
+                XCTAssertLessThanOrEqual(abs(a - b), 1, "Background changed at \(point)")
+            }
+        }
         XCTAssertTrue(input.protectColor(film, monochrome: true) === film)
         let plain = pipeline.portraitTreatment(raw, sample: raw, faces: [], manualEV: 0)
         XCTAssertTrue(plain.protectColor(film, monochrome: false) === film)
