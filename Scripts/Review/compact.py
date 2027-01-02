@@ -62,7 +62,7 @@ def bundle(report, folder, gallery, ipa):
     if not checked:
         return
     [match] = checked
-    assert len(match["passes"]) == 3 and all(p["passed"] >= 89 and p["failed"] == p["skipped"] == 0
+    assert len(match["passes"]) == 3 and all(p["passed"] >= 90 and p["failed"] == p["skipped"] == 0
                                              for p in match["passes"])
     dest = folder / "ready"
     dest.mkdir()

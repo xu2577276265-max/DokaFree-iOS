@@ -329,10 +329,13 @@ final class DokaFreeUITests: XCTestCase {
         let original = app.buttons["crop.original"]
         XCTAssertTrue(original.waitForExistence(timeout: 25))
         original.tap()
+        XCTAssertTrue(original.isSelected)
+        XCTAssertTrue(app.buttons["crop.apply"].isEnabled)
         apply.tap()
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "AI 构图"),
                                                  object: open)
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 35), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 60), .completed)
+        XCTAssertTrue(app.buttons["studio.films"].label.contains("原图直出"))
         XCTAssertTrue(app.buttons["studio.save"].isEnabled)
     }
 

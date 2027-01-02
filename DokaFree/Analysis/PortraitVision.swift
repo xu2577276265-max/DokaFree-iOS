@@ -70,32 +70,55 @@ enum PortraitVision {
         let landmarks = VNDetectFaceLandmarksRequest()
         landmarks.inputFaceObservations = [primary.observation]
         if perform(landmarks), let face = landmarks.results?.first,
-           let eyes = eyeMidpoint(face), primary.box.contains(eyes) {
-            measured[0] = PortraitFace(box: primary.box,
-                                       eyes: NormalizedPoint(x: Double(eyes.x), y: Double(eyes.y)))
-            if let left = face.landmarks?.leftEye?.normalizedPoints,
-               let right = face.landmarks?.rightEye?.normalizedPoints,
-               let a = center(of: left), let b = center(of: right) {
-                let size = CGSize(width: face.boundingBox.width * imageSize.width,
-                                  height: face.boundingBox.height * imageSize.height)
-                measured[0].lids = EyeState.judge(EyeState.aperture(left, size: size),
-                                                  EyeState.aperture(right, size: size))
-                let span = abs(b.x - a.x)
-                if span > 0.12 {
-                    measured[0].headTilt = Double(abs(b.y-a.y) * size.height / max(1, span * size.width))
-                    if let nose = face.landmarks?.nose?.normalizedPoints, let tip = center(of: nose) {
-                        // Project the nose onto the eye axis to separate head roll
-                        // from face direction. No inference of gaze or identity.
-                        let dx = (b.x-a.x) * size.width, dy = (b.y-a.y) * size.height
-                        let vx = (tip.x - (a.x+b.x)*0.5) * size.width
-                        let vy = (tip.y - (a.y+b.y)*0.5) * size.height
-                        let amount = Double((vx*dx + vy*dy) / max(1, dx*dx + dy*dy))
-                        measured[0].facing = min(1, max(-1, dx > 0 ? amount : -amount))
-                    }
-                }
-            }
+           let sample = eyeSample(face, inside: primary.box, imageSize: imageSize) {
+            measured[0] = sample
         }
         return (measured, body)
+    }
+
+    /// A combined face + landmark pass can recover a miss from the two-stage
+    /// request. It must use this frame, without a cached eye or eyelid state.
+    static func recoverEyes(for original: PortraitFace, imageSize: CGSize,
+                            perform: (VNRequest) -> Bool) -> PortraitFace? {
+        guard original.eyes == nil, original.box.height >= 0.10 else { return nil }
+        let request = VNDetectFaceLandmarksRequest()
+        guard perform(request), let results = request.results else { return nil }
+        let matches = results.filter { observation in
+            guard let box = viewfinderBox(observation) else { return false }
+            let overlap = original.box.intersection(box)
+            guard !overlap.isNull, !overlap.isEmpty else { return false }
+            let area = overlap.width * overlap.height
+            let union = box.width * box.height + original.box.width * original.box.height - area
+            return area >= union * 0.6
+        }
+        guard matches.count == 1, let face = matches.first else { return nil }
+        return eyeSample(face, inside: original.box, imageSize: imageSize)
+    }
+
+    private static func eyeSample(_ face: VNFaceObservation, inside box: CGRect,
+                                  imageSize: CGSize) -> PortraitFace? {
+        guard let eyes = eyeMidpoint(face), box.contains(eyes),
+              let left = face.landmarks?.leftEye?.normalizedPoints,
+              let right = face.landmarks?.rightEye?.normalizedPoints,
+              let a = center(of: left), let b = center(of: right) else { return nil }
+        var sample = PortraitFace(box: box, eyes: NormalizedPoint(x: Double(eyes.x), y: Double(eyes.y)))
+        let size = CGSize(width: face.boundingBox.width * imageSize.width,
+                          height: face.boundingBox.height * imageSize.height)
+        sample.lids = EyeState.judge(EyeState.aperture(left, size: size), EyeState.aperture(right, size: size))
+        let span = abs(b.x - a.x)
+        if span > 0.12 {
+            sample.headTilt = Double(abs(b.y-a.y) * size.height / max(1, span * size.width))
+            if let nose = face.landmarks?.nose?.normalizedPoints, let tip = center(of: nose) {
+                // Project the nose onto the eye axis to separate head roll
+                // from face direction. No inference of gaze or identity.
+                let dx = (b.x-a.x) * size.width, dy = (b.y-a.y) * size.height
+                let vx = (tip.x - (a.x+b.x)*0.5) * size.width
+                let vy = (tip.y - (a.y+b.y)*0.5) * size.height
+                let amount = Double((vx*dx + vy*dy) / max(1, dx*dx + dy*dy))
+                sample.facing = min(1, max(-1, dx > 0 ? amount : -amount))
+            }
+        }
+        return sample
     }
 
     private static func eyeMidpoint(_ face: VNFaceObservation) -> CGPoint? {

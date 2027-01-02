@@ -25,6 +25,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         var readiness = PortraitReadiness()
         var pose = PoseHints()
         var poseAt = -Double.infinity
+        var retryEyesAfter = -Double.infinity
         var priorFace: CGRect?
     }
 
@@ -220,10 +221,29 @@ final class VisionAnalyzer: @unchecked Sendable {
             }
             tracking.priorFace = newBox
             let checkPose = frame.framing == .half && now - tracking.poseAt >= 0.75
-            let measurements = PortraitVision.measure(
+            var measurements = PortraitVision.measure(
                 faces: subjects, framing: frame.framing, imageSize: small.extent.size, includePose: checkPose
             ) { request in
                 stats.hasDetail && self.perform(request, on: handler, for: frame)
+            }
+            // When the detector can see the face but not its eyes, try a
+            // larger sample of this same frame. Never borrow a previous blink
+            // state or run an extra pass on every frame of a sustained miss.
+            if measurements.faces.count == 1, let face = measurements.faces.first,
+               face.eyes == nil, face.box.height >= 0.10, now >= tracking.retryEyesAfter,
+               gate.withLock({ session === tracking }) {
+                let ratio = min(1, 768 / max(extent.width, extent.height))
+                let detail = frame.image
+                    .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+                    .transformed(by: CGAffineTransform(scaleX: ratio, y: ratio))
+                if let bitmap = ciContext.createCGImage(detail, from: detail.extent.integral) {
+                    let second = makeVisionHandler(bitmap)
+                    let recovered = PortraitVision.recoverEyes(for: face, imageSize: detail.extent.size) {
+                        self.perform($0, on: second, for: frame)
+                    }
+                    if let recovered { measurements.faces[0] = recovered }
+                }
+                tracking.retryEyesAfter = now + 0.45
             }
             if checkPose || frame.framing == .full {
                 tracking.poseAt = now

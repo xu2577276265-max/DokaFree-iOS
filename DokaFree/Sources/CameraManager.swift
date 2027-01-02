@@ -910,13 +910,26 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    // Crop proposals depend only on the ungraded source. Cache coordinates,
+    // never a second full-size bitmap. Picking a new burst frame invalidates
+    // the match, even if the album entry ID is unchanged.
+    private weak var framingSource: UIImage?
+    private var lastFramingOptions = [PortraitCrop]()
+
+    @MainActor
     func framingOptions(for photo: CapturedPhoto) async -> [PortraitCrop] {
-        await withCheckedContinuation { response in
+        if framingSource === photo.originalImage { return lastFramingOptions }
+        let result: [PortraitCrop] = await withCheckedContinuation { response in
             imageQueue.async { [pipeline] in
                 let choices = autoreleasepool { pipeline.portraitFrames(photo.originalImage) }
                 response.resume(returning: choices)
             }
         }
+        if !Task.isCancelled && !result.isEmpty {
+            framingSource = photo.originalImage
+            lastFramingOptions = result
+        }
+        return result
     }
 
     /// A different instant is a new original. Never apply the old instant's
@@ -964,6 +977,17 @@ final class CameraManager: NSObject, ObservableObject {
         case .replace(let replacement): crop = replacement
         }
         guard photo.filterId != newFilterId || photo.finish != finish || photo.crop != crop else { return }
+        // Restoring the untouched original needs no render. It should work
+        // immediately even while another thumbnail is finishing on imageQueue.
+        if crop == nil, newFilterId == "natural", let index = album.firstIndex(where: { $0.id == id }) {
+            var changed = photo
+            changed.filterId = newFilterId
+            changed.finish = finish
+            changed.crop = nil
+            changed.finalImage = photo.originalImage
+            album[index] = changed
+            return
+        }
         isProcessing = true
         imageQueue.async { [weak self] in
             guard let self else { return }

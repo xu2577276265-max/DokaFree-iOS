@@ -1,5 +1,6 @@
 import CoreImage
 import UIKit
+import Vision
 import XCTest
 @testable import DokaFree
 
@@ -15,6 +16,37 @@ final class PortraitCaptureTests: XCTestCase {
                                 bounds: CGRect(x: x, y: y, width: 1, height: 1), format: .RGBA8,
                                 colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
         return bytes.prefix(3).map { Int($0) }
+    }
+
+    @MainActor
+    func testMissingEyeRecoveryMatchesOnlyCurrentFace() throws {
+        let pipeline = FilmPipeline()
+        let photo = pipeline.cropToAspect(try portrait(), ratio: .threeFour)
+        let bitmap = try XCTUnwrap(pipeline.renderUIImage(photo)?.cgImage)
+        func run(_ request: VNRequest) -> Bool {
+            #if targetEnvironment(simulator)
+            configureSimulatorVision(request)
+            #endif
+            do {
+                try makeVisionHandler(bitmap).perform([request])
+                return true
+            } catch { return false }
+        }
+        let rectangles = VNDetectFaceRectanglesRequest()
+        XCTAssertTrue(run(rectangles))
+        let box = try XCTUnwrap(rectangles.results?.compactMap(PortraitVision.viewfinderBox).first)
+        let missing = PortraitFace(box: box, eyes: nil)
+        let size = photo.extent.size
+        let found = try XCTUnwrap(PortraitVision.recoverEyes(for: missing, imageSize: size, perform: run))
+        XCTAssertEqual(found.box, box)
+        XCTAssertNotNil(found.eyes)
+        let wrong = PortraitFace(box: CGRect(x: 0.76, y: 0.78, width: 0.17, height: 0.17), eyes: nil)
+        XCTAssertNil(PortraitVision.recoverEyes(for: wrong, imageSize: size, perform: run))
+        XCTAssertNil(PortraitVision.recoverEyes(for: missing, imageSize: size) { _ in false })
+        XCTAssertNil(PortraitVision.recoverEyes(for: found, imageSize: size) { _ in
+            XCTFail("Do not replace a valid eye measurement")
+            return false
+        })
     }
 
     @MainActor
