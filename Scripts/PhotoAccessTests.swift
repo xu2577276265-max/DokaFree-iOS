@@ -79,18 +79,23 @@ final class PhotoAccessTests: XCTestCase {
             // The failed save must outlive the old 2.6-second confirmation.
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 3.2))
             XCTAssertTrue(confirmation.exists)
-            let link = app.buttons.matching(identifier: "save.settings").firstMatch
-            let close = app.buttons.matching(identifier: "save.dismiss").firstMatch
+            let links = app.buttons.matching(identifier: "save.settings")
+            let closers = app.buttons.matching(identifier: "save.dismiss")
+            let link = links.firstMatch
+            let close = closers.firstMatch
             let ready = waitUntil({
-                link.exists && close.exists && link.isHittable && close.isHittable
+                links.count == 1 && closers.count == 1 && link.isHittable && close.isHittable
             }, timeout: 8)
-            print("Save notice controls", confirmation.frame, link.frame, close.frame,
-                  "reachable", link.isHittable, close.isHittable)
             if !ready {
                 screenshot("error-save-buttons")
                 print("Save notice hierarchy", app.debugDescription)
             }
             XCTAssertTrue(ready, "Both save actions must be available above the studio")
+            XCTAssertEqual(app.staticTexts.matching(identifier: message).count, 1)
+            XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+            print("Save notice controls", confirmation.frame, link.frame, close.frame,
+                  "reachable", link.isHittable, close.isHittable)
         }
         screenshot(name)
         XCTAssertTrue(confirmed, "Missing \(message). \(app.debugDescription)")

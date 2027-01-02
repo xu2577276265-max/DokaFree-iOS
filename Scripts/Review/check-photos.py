@@ -46,6 +46,7 @@ for n in range(1,4):
                 for transition in ['1 -> 0','0 -> 1']:
                     assert log.count('Setting '+switch+' '+transition+' frame')==1, (n,switch,transition)
         if action == 'revoke':
+            assert len(re.findall('Save notice controls .*reachable true true', log)) == 1
             assert log.count('Denied notice persisted, offered Settings and closed on request') == 1
         message='Photos add-only: saved one 512 x 512 portrait' if action=='grant' else 'Photos denied: no file written'
         assert message==(src/(prefix+'.txt')).read_text().strip()

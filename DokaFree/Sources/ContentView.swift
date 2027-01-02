@@ -88,7 +88,11 @@ struct ContentView: View {
                 viewfinderSection
                 controlDock
             }
-            CameraFeedback(camera: camera).padding(.top, 52)
+            // The studio presents this same feedback above the photo. Keep a
+            // single set of actions in the accessibility tree of the active UI.
+            if studio == nil {
+                CameraFeedback(camera: camera).padding(.top, 52)
+            }
         }
         .preferredColorScheme(.dark)
         .tint(accent)
