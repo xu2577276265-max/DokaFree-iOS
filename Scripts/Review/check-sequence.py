@@ -40,7 +40,10 @@ for n in range(1,4):
     frames=re.findall(r'Framing sample (半身|特写|全身) ([123]) faces 1 tracks (true|false)',log)
     assert [row[:2] for row in frames]==[(mode,str(i)) for mode in ('半身','特写','全身','半身') for i in range(1,4)]
     assert frames[2][2]==frames[-1][2]
-    assert log.count('Revisit half frame ')==1
+    [return_reading]=re.findall(r'Revisit half frame (true|false) (true|false) (\d+) (\d+) ([^\n]+)', log)
+    assert return_reading[0]==return_reading[1]==frames[-1][2]
+    assert abs(int(return_reading[2])-int(return_reading[3]))<=2
+    assert '脚' not in return_reading[4]
     assert log.count('Romy sequence passed: zoom, reframe, green, voice cue, print, release')==1
     faces=re.findall(r'Romy frame (\d+) ',log)
     [aligned] = re.findall(r'Romy confirmed position samples ([3-7])', log)
@@ -69,6 +72,8 @@ for n in range(1,4):
     cleared=green_count(guide[78:958,708:1368,:])
     assert cleared>blocked+300,(blocked,cleared)
     evidence['passes'].append(dict(device=device['modelName'],os=device['osVersion'],
+        returnFrames=len(frames),returnWithEyes=frames[-1][2]=='true',
+        returnScores=[int(s) for s in return_reading[2:4]],returnCue=return_reading[4].strip(),
         obstacleGreen=blocked, clearedGreen=cleared, observedEyesOpen=open_eyes=="true", alignedFrames=int(aligned),
         simulatedTriggers=1, directorSHA=hashlib.sha256(director.read_bytes()).hexdigest(),
         start=summary['startTime'],end=end,frames=len(faces),zoom=zoom,greenPixels=green,
